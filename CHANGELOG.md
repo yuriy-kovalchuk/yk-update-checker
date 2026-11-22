@@ -4,6 +4,15 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+- **The dashboard now uses the YKloud house style** (Material 3, shared with `ykloud`) instead of the Google Cloud console look: dark is the default scheme with light a choice, density from the house tokens (52px app bar, 40px rows, 32px controls), the brand on a tonal mark, and the same outlined-card/tonal-chip component set the tables already used
+- **The theme menu and the rail collapse moved into the app bar**: the old header toggle (system → light → dark) is now a native `<details>` menu with System/Light/Dark items, and the same menu toggles **a collapsible rail** — mini mode is icon-only with the labels as tooltips. Both choices are per browser in `localStorage` (`update-checker-theme`, `update-checker-rail`), set in `<head>` before the first paint; a value the old toggle stored is still honoured
+- **Icons are files, not a table**: every glyph is a Material SVG under `/assets/icons/` (Apache 2.0, `icons/LICENSE`), drawn as a CSS mask over `currentColor` — one `.i-NAME` rule per glyph, no inline SVG path table in `app.js` and no icon font. The CNCF logos work the same way (`.logo-NAME` masks), which is what lets the white Helm mark sit on a white card
+- **Narrow screens reflow the new chrome**: below 900px the rail becomes one horizontally scrollable row above the content (the reference-kind links join it instead of a kind `<select>`), the version chip drops out of the bar, and the Notes column hides until a row stacks; below 600px the page head stacks and each dependency becomes a stacked row. Checked at 1440, 900 and 390 CSS px, light and dark, full and mini rail, with no horizontal page scroll
+- `docs/assets/Dashboard.png` was regenerated
+
 ## [0.4.4] - 2026-11-12
 
 ### Changed

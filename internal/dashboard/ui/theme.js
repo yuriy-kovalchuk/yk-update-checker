@@ -1,40 +1,17 @@
-// Theme preference (system → light → dark), applied before the stylesheet paints.
+// The person's display choices, applied before the page paints: the colour
+// scheme (light, dark, or absent for "follow the system") and whether the
+// drawer is collapsed to a rail of icons.
+//
+// It is the one script loaded without defer, because a deferred one would draw
+// the page in the wrong scheme first and then flash. It reads localStorage and
+// sets two attributes on <html>; app.css does the rest. The menu that changes
+// these choices is app.js's.
 (function () {
-  'use strict';
+  "use strict";
   var root = document.documentElement;
-  var media = window.matchMedia('(prefers-color-scheme: dark)');
-  var order = ['system', 'light', 'dark'];
-  var key = 'update-checker:theme';
-  var pref = 'system';
-
   try {
-    if (order.indexOf(localStorage.getItem(key)) >= 0) pref = localStorage.getItem(key);
-  } catch (e) {
-    // Storage unavailable: follow the OS.
-  }
-
-  function apply() {
-    root.setAttribute('data-theme-pref', pref);
-    root.setAttribute('data-theme', pref === 'system' ? (media.matches ? 'dark' : 'light') : pref);
-    var btn = document.getElementById('theme-toggle');
-    if (btn) btn.setAttribute('aria-label', 'Theme: ' + pref + '. Switch theme');
-  }
-
-  apply();
-  media.addEventListener('change', apply);
-
-  document.addEventListener('DOMContentLoaded', function () {
-    var btn = document.getElementById('theme-toggle');
-    if (!btn) return;
-    apply();
-    btn.addEventListener('click', function () {
-      pref = order[(order.indexOf(pref) + 1) % order.length];
-      try {
-        localStorage.setItem(key, pref);
-      } catch (e) {
-        // Storage refused: the choice lasts this page view.
-      }
-      apply();
-    });
-  });
+    var theme = localStorage.getItem("update-checker-theme");
+    if (theme === "light" || theme === "dark") root.setAttribute("data-theme", theme);
+    if (localStorage.getItem("update-checker-rail") === "mini") root.setAttribute("data-rail", "mini");
+  } catch (e) { /* storage refused: the system's scheme and a full drawer */ }
 })();

@@ -23,7 +23,8 @@ Served by `internal/dashboard/handler.go` under `/fonts/`, cached for a week
 that is also why the files are vendored: the dashboard renders identically on an
 air-gapped cluster.
 
-Icons are **not** fonts: every glyph in the UI is an inline SVG Material icon
-(`ICONS` in `app.js`, Apache 2.0). The dashboard used a JetBrains Mono Nerd Font
-subset before, which forced a monospace UI and could render a tofu box for a glyph
-outside the subset.
+Icons are **not** fonts: every glyph in the UI is a Material icon SVG (Apache 2.0,
+`icons/LICENSE`) served under `/assets/icons/` and drawn as a mask over currentColor,
+one `.i-NAME` line per glyph in `app.css` (`TestDashboardIconsResolve` keeps the set in
+step). The dashboard used a JetBrains Mono Nerd Font subset before, which forced a
+monospace UI and could render a tofu box for a glyph outside the subset.

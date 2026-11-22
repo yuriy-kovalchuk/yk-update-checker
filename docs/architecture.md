@@ -131,11 +131,12 @@ Fetched registry data (Helm `index.yaml` files, OCI tag lists) is cached in a `r
 ## Dashboard UI
 
 The dashboard is a single embedded page (`internal/dashboard/ui/`) with no build step and no
-CDN: Roboto and Roboto Mono are vendored under `/fonts/`, CNCF project logos under
-`/assets/logos/`, and everything else the page draws is an inline SVG. Its look is the Google
-Cloud console — colour roles as tokens defined twice (`:root` light, `[data-theme="dark"]`), an
-app bar over a nav drawer, a row of state filter chips, outlined cards holding tables,
-and tonal chips for state — the same system `talos-monitoring` uses, so a change to one
+CDN: Roboto and Roboto Mono are vendored under `/fonts/`, Material icons under
+`/assets/icons/`, CNCF project logos under `/assets/logos/`, and every glyph the page draws
+is one of those SVG files, masked over `currentColor`. Its look is the YKloud house style
+(Material 3): colour roles as tokens defined twice (`:root` dark, `[data-theme="light"]`),
+an app bar over a collapsible rail, a row of state filter chips, outlined cards holding
+tables, and tonal chips for state — the same system `ykloud` uses, so a change to one
 dashboard should be considered for the other.
 
 Constraints that are not taste:
@@ -143,27 +144,34 @@ Constraints that are not taste:
 - **No `data:` URIs and no inline script or handlers.** The CSP is `default-src 'self'` with
   `img-src 'self'` and `script-src 'self'`, so a chevron is a CSS gradient and an inline
   `onclick=` is dropped in silence (`TestNoInlineScriptOrHandlers`).
-- **One glyph, one place.** Every icon comes from `ICONS` in `app.js`; `index.html` names its
-  chrome icons in `data-icon` and `hydrateIcons()` fills them. `TestDashboardIconsResolve`
-  fails on a name that is missing or unused. Logos are SVG files drawn monochrome by a CSS
-  filter, which is what lets the white Helm mark survive a white card.
-- **The theme is set before the first paint.** `theme.js` loads in `<head>` without `defer` and
-  writes `data-theme` (`system` follows the OS and tracks it live); `app.js` is deferred because
-  its output is the data, not the page. The choice is per browser, in `localStorage`; where
-  storage is unavailable it lasts the page view.
+- **One glyph, one file.** Every icon is a Material SVG in `internal/dashboard/ui/icons/`,
+  served at `/assets/icons/<name>.svg` and drawn by one `.i-NAME` line in `app.css`; logos
+  are the same, as `.logo-NAME` lines (which is what lets the white Helm mark sit on a white
+  card). `index.html` names its chrome icons by class, `app.js` builds the rest; both only
+  ever use a name that has a rule and a file (`TestDashboardIconsResolve` keeps the three
+  in step).
+- **The theme and the rail are set before the first paint.** `theme.js` loads in `<head>`
+  without `defer` and writes `data-theme` (`system` follows the OS and tracks it live) and
+  `data-rail` (`mini` is an icon-only rail, the labels become tooltips); `app.js` is deferred
+  because its output is the data, not the page. The choices are per browser, in
+  `localStorage`; where storage is unavailable they last the page view. The app bar's theme
+  menu is a native `<details>`, so the browser manages its open state, focus and dismissal —
+  no popup code to maintain.
 - **A clickable thing is found by its attribute, not its class.** The state chips carry
-  `data-tile` and a dependency row carries `data-key`; the handlers match those, so restyling a
-  figure cannot silently detach its filter (`TestSummaryFiguresMatchTheTileFilters` keeps the
-  figures and the `TILES` table in step).
-- **Narrow screens reflow instead of scrolling sideways.** Below 900px the drawer becomes one
-  row of filters above the content — a segmented view toggle, the repository picker and a
-  reference-kind `<select>` (`#f-cat`) that stands in for the kind links; below 640px a dependency becomes a stacked row (status
-  with its chips, reference, versions) and the Notes chips return there — the 880px rule that
-  drops that column only covers widths where the row still fits one line.
-- **The state counts are Material filter chips, not figures.** One chip per `TILES` filter; a
-  chip whose count is 0 hides unless it is the active filter, and the total is the "N checks"
-  line beside the search, so there is no separate Checked figure. A chip's colour comes from its
-  state's `--state` / `--state-text` / `--state-container` tokens.
+  `data-tile`, a dependency row carries `data-key`, the rail items `data-view`/`data-cat`,
+  the theme menu `data-theme-set`/`data-rail-set`; the one delegated listener matches those,
+  so restyling a control cannot silently detach it (`TestSummaryFiguresMatchTheTileFilters`
+  keeps the figures and the `TILES` table in step).
+- **Narrow screens reflow instead of scrolling sideways.** Below 900px the rail becomes one
+  horizontally scrollable row above the content (the kind links join it; `display: contents`
+  keeps them part of the rail's flex), the version chip drops out of the bar and the Notes
+  column hides; below 600px the page head stacks and a dependency becomes a stacked row
+  (status with its chips, reference, versions) — the 900px rule that drops that column only
+  applies to widths where the row still fits one line.
+- **The state counts are Material filter chips, not figures.** One chip per `TILES` filter;
+  a chip whose count is 0 hides unless it is the active filter, and the total is the "N
+  checks" line beside the search, so there is no separate Checked figure. A chip's colour
+  comes from its state's `--state` / `--state-text` / `--state-container` tokens.
 
 ## Monitoring & alerting
 
