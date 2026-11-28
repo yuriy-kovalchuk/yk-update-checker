@@ -178,7 +178,7 @@ func TestGlobalGitconfigGetsNoVote(t *testing.T) {
 
 // TestGitRefusesExtTransport: GIT_ALLOW_PROTOCOL also refuses ext::, which would run a command.
 func TestGitRefusesExtTransport(t *testing.T) {
-	err := New(0).git(context.Background(), gitEnv(nil), "ls-remote", "--", "ext::sh -c echo pwned")
+	err := New(0).git(context.Background(), gitEnv(nil), "", "ls-remote", "--", "ext::sh -c echo pwned")
 	if err == nil {
 		t.Fatal("git accepted the ext:: transport")
 	}
@@ -409,5 +409,20 @@ func TestSyncDeadlineIsNotDelayedByADescendant(t *testing.T) {
 	}
 	if limit := deadline + outputDrainTimeout + 2*time.Second; elapsed > limit {
 		t.Errorf("Sync took %s, over the %s limit: it waited for the descendant's pipe, not for git", elapsed, limit)
+	}
+}
+
+// TestGitErrorRedactsWorkspacePath: git's own message names the temp workspace; the report must not.
+func TestGitErrorRedactsWorkspacePath(t *testing.T) {
+	dest := filepath.Join(t.TempDir(), "workspace-marker")
+	err := New(0).clone(context.Background(), config.Repo{Name: "r", URL: "https://host.invalid/x.git"}, dest, gitEnv(nil))
+	if err == nil {
+		t.Fatal("want a clone failure")
+	}
+	if strings.Contains(err.Error(), "workspace-marker") {
+		t.Errorf("temp workspace path leaked into the report: %v", err)
+	}
+	if !strings.Contains(err.Error(), "<repo>") {
+		t.Errorf("want the workspace redacted: %v", err)
 	}
 }
