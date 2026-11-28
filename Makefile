@@ -1,4 +1,4 @@
-.PHONY: build generate run test lint chart-creds kind docker-build docker-push install-hooks
+.PHONY: build generate run test lint chart-creds kind docker-build docker-push install-hooks deps vuln audit
 
 CONFIG       ?= examples/config.yaml
 IMAGE        ?= ghcr.io/yuriy-kovalchuk/yk-update-checker
@@ -11,6 +11,7 @@ VALUES       ?= examples/test-values.yaml
 GIT_COMMIT   := $(shell git rev-parse --short HEAD 2>/dev/null || echo unknown)
 BUILD_DATE   := $(shell date -u +%Y-%m-%dT%H:%M:%SZ)
 VERSION_PKG  := github.com/yuriy-kovalchuk/yk-update-checker/internal/version
+TRIVY_IMAGE ?= aquasec/trivy:latest
 LDFLAGS      := -s -w -X $(VERSION_PKG).Version=$(VERSION) -X $(VERSION_PKG).Commit=$(GIT_COMMIT) -X $(VERSION_PKG).BuildDate=$(BUILD_DATE)
 
 build: ## compile bin/update-checker
@@ -22,6 +23,22 @@ generate: ## CRDs from the report types into the chart
 
 run: build ## local dashboard: reports in ./data, scans as child processes
 	bin/update-checker dashboard --mode=local --config $(CONFIG) --verbose
+
+# deps asks the proxy for the newest version of every module and prints only those that have moved.
+deps: ## modules with a newer version upstream; reaches the network
+	@out=$$(go list -m -u all | grep ' \[' || true); \
+	if [ -n "$$out" ]; then echo "$$out"; \
+	else echo "deps: every module is at the newest version the proxy knows"; fi
+
+# vuln asks which known CVEs the versions resolved are exposed to; it reports rather than gates (CI gates with govulncheck).
+vuln: ## known CVEs in the resolved dependencies, Trivy in Docker
+	@if command -v docker >/dev/null 2>&1; then \
+		docker run --rm -v "$(CURDIR):/src:ro" -v yk-update-checker-trivy-cache:/root/.cache/trivy \
+			$(TRIVY_IMAGE) fs --scanners vuln --quiet /src; \
+	else echo "vuln: docker is not installed; the dependencies were not scanned"; fi
+
+# audit asks both questions about the dependencies in one go
+audit: deps vuln
 
 test: ## all tests with the race detector
 	go test -race -timeout 120s ./...

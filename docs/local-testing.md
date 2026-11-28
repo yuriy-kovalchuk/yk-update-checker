@@ -185,6 +185,9 @@ make lint           # golangci-lint run ./...
 make chart-creds    # verify the chart's credential mounts and RBAC/report wiring
 make docker-build   # multi-arch image build (no push); docker-push to push
 make install-hooks  # register .githooks/ with git
+make deps           # modules with a newer version upstream; reaches the network
+make vuln           # known CVEs in the resolved dependencies, Trivy in Docker; says so when Docker is missing
+make audit          # deps + vuln
 ```
 
 ## Git hooks

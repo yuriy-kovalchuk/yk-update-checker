@@ -218,6 +218,9 @@ make lint         # golangci-lint run ./...
 make docker-build # multi-arch image build (no push)
 make docker-push  # build + push (IMAGE=<registry>/<repo> for another registry, e.g. Harbor)
 make install-hooks # configure .githooks/
+make deps         # modules with a newer version upstream; reaches the network
+make vuln         # known CVEs in the resolved dependencies, Trivy in Docker; says so when Docker is missing
+make audit        # deps + vuln
 ```
 
 ## Key Patterns
