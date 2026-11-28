@@ -4,7 +4,7 @@ package extractor
 import (
 	"strings"
 
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v3"
 )
 
 // Ref is one pinned dependency reference — a chart, a HelmRelease's chart or a container image — with everything the version engine needs to check it.

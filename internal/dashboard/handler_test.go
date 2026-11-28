@@ -85,6 +85,8 @@ func TestStaticAssetsServed(t *testing.T) {
 		{"/assets/app.css", "text/css"},
 		{"/assets/app.js", "text/javascript"},
 		{"/assets/theme.js", "text/javascript"},
+		{"/assets/icons/search.svg", "image/svg+xml"},
+		{"/assets/logos/helm.svg", "image/svg+xml"},
 		{"/fonts/roboto-latin-var.woff2", "font/woff2"},
 		{"/fonts/roboto-mono-latin-var.woff2", "font/woff2"},
 	}
@@ -256,51 +258,60 @@ func TestNoInlineScriptOrHandlers(t *testing.T) {
 	}
 }
 
-// TestDashboardIconsResolve keeps every glyph app.js and index.html ask for in app.js's ICONS table,
-// and keeps the table free of paths nothing draws. An unknown name renders no icon at all, and the
-// theme toggle is the only place a glyph lives outside the table.
+// TestDashboardIconsResolve keeps every glyph the page draws resolvable: a name used in
+// index.html or app.js must have an .i-NAME rule in app.css pointing at an SVG that is
+// actually embedded, and no icon rule may be left undrawn.
 func TestDashboardIconsResolve(t *testing.T) {
 	js := readUI(t, "ui/app.js")
 	html := readUI(t, "ui/index.html")
+	css := readUI(t, "ui/app.css")
 
-	start := strings.Index(js, "const ICONS = {")
-	if start < 0 {
-		t.Fatal("ICONS table not found in app.js")
-	}
-	end := strings.Index(js[start:], "\n};")
-	if end < 0 {
-		t.Fatal("ICONS table is not closed")
-	}
-	table, rest := js[start:start+end], js[start+end:]
-
-	defined := map[string]bool{}
-	for _, line := range strings.Split(table, "\n") {
-		key, _, found := strings.Cut(strings.TrimSpace(line), ":")
-		if found && regexp.MustCompile(`^[a-z_]+$`).MatchString(key) {
-			defined[key] = true
-		}
+	defined := map[string]string{} // name -> mask target
+	for _, m := range regexp.MustCompile(`\.i-([a-z_]+)\s*{\s*--icon:\s*url\("(/assets/icons/[^"]+)"\)`).FindAllStringSubmatch(css, -1) {
+		defined[m[1]] = m[2]
 	}
 	if len(defined) < 10 {
-		t.Fatalf("ICONS table holds %d entries; expected the UI's glyph set", len(defined))
+		t.Fatalf("app.css defines %d icons; expected the UI's glyph set", len(defined))
 	}
 
-	for _, call := range regexp.MustCompile(`ic\(([^)]*)\)`).FindAllStringSubmatch(js, -1) {
-		name := regexp.MustCompile(`'([a-z_]+)'`).FindStringSubmatch(call[1])
-		if name != nil && !defined[name[1]] {
-			t.Errorf("app.js draws ic(%q), which ICONS does not define", name[1])
+	// A glyph is used wherever its name appears in the page markup, or quoted in
+	// app.js (an ic() argument, a KIND_ICON value, the row caret).
+	used := map[string]bool{}
+	for _, m := range regexp.MustCompile(`\bi-([a-z_]+)`).FindAllStringSubmatch(html, -1) {
+		used[m[1]] = true
+	}
+	for _, m := range regexp.MustCompile(`'([a-z_]{2,})'`).FindAllStringSubmatch(js, -1) {
+		if _, ok := defined[m[1]]; ok {
+			used[m[1]] = true
 		}
 	}
-	for _, name := range regexp.MustCompile(`data-icon="([a-z_]+)"`).FindAllStringSubmatch(html, -1) {
-		if !defined[name[1]] {
-			t.Errorf("index.html asks for data-icon %q, which ICONS does not define", name[1])
-		}
-	}
-	for key := range defined {
-		if strings.Contains(rest, "'"+key+"'") || strings.Contains(rest, "'ic:"+key+"'") ||
-			strings.Contains(html, `data-icon="`+key+`"`) {
+
+	for name := range used {
+		target, ok := defined[name]
+		if !ok {
+			t.Errorf("the page draws icon %q, which app.css does not define", name)
 			continue
 		}
-		t.Errorf("ICONS defines %q, which nothing draws", key)
+		if _, err := fs.Stat(uiFS, "ui"+strings.TrimPrefix(target, "/assets")); err != nil {
+			t.Errorf("the .i-%s rule points at %s, which is not embedded", name, target)
+		}
+	}
+	for name := range defined {
+		if !used[name] {
+			t.Errorf("app.css defines .i-%s, which nothing draws", name)
+		}
+	}
+
+	// The kind logos join the icon system as .logo-NAME masks; each CATS entry must resolve to one.
+	for _, m := range regexp.MustCompile(`logo:\s*'([a-z0-9]+)\.svg'`).FindAllStringSubmatch(js, -1) {
+		if !strings.Contains(css, ".logo-"+m[1]+" {") {
+			t.Errorf("CATS names the logo %s.svg, which app.css does not mask", m[1])
+		}
+	}
+	for _, m := range regexp.MustCompile(`\.logo-([a-z0-9]+)\s*{\s*--icon:\s*url\("(/assets/logos/[^"]+)"\)`).FindAllStringSubmatch(css, -1) {
+		if _, err := fs.Stat(uiFS, "ui"+strings.TrimPrefix(m[2], "/assets")); err != nil {
+			t.Errorf("the .logo-%s rule points at %s, which is not embedded", m[1], m[2])
+		}
 	}
 }
 

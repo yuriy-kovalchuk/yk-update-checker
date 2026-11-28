@@ -80,3 +80,19 @@ func TestLockTakesOverAnAbandonedLease(t *testing.T) {
 	}
 	release()
 }
+
+// TestLeaderReportsLeadership: a pod campaigns for the Lease and reports when it leads.
+func TestLeaderReportsLeadership(t *testing.T) {
+	client := fake.NewClientset()
+	leading, err := Env{Client: client, Namespace: "ns", Identity: "dashboard-a"}.Leader(context.Background(), "leader")
+	if err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for !leading() && time.Now().Before(deadline) {
+		time.Sleep(50 * time.Millisecond)
+	}
+	if !leading() {
+		t.Fatal("never became leader")
+	}
+}

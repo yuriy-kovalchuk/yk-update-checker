@@ -96,7 +96,7 @@ func TestRemoteCallsUseThePolicyTransport(t *testing.T) {
 	host := "localhost:" + strings.Split(ts.Listener.Addr().String(), ":")[1]
 
 	var n atomic.Int32
-	cache := NewIndexCache(withAnonymousAuth())
+	cache := NewIndexCache()
 	cache.transport = countingTransport{next: cache.transport, n: &n}
 	if _, err := Latest(context.Background(), cache, "oci", host+"/charts", "app", "1.0.0", ScopeAll); err != nil {
 		t.Fatal(err)

@@ -103,7 +103,6 @@ func TestIndexSizeLimit(t *testing.T) {
 }
 
 func TestOCITagsAreCached(t *testing.T) {
-	// Anonymous auth: the default keychain shells out to docker credential helpers, which can hang in test environments.
 	var tagCalls atomic.Int32
 	mux := http.NewServeMux()
 	mux.HandleFunc("/v2/", func(w http.ResponseWriter, _ *http.Request) {
@@ -119,7 +118,7 @@ func TestOCITagsAreCached(t *testing.T) {
 
 	// go-containerregistry uses plain http for localhost registries.
 	host := "localhost:" + strings.Split(ts.Listener.Addr().String(), ":")[1]
-	cache := NewIndexCache(withAnonymousAuth())
+	cache := NewIndexCache()
 	for range 3 {
 		latest, err := Latest(context.Background(), cache, "oci", host+"/charts", "app", "1.0.0", ScopeAll)
 		if err != nil {
@@ -329,7 +328,7 @@ func TestImageErrorsCarryKinds(t *testing.T) {
 	defer ts.Close()
 	host := "localhost:" + strings.Split(ts.Listener.Addr().String(), ":")[1]
 
-	cache := NewIndexCache(withAnonymousAuth())
+	cache := NewIndexCache()
 	if _, err := cache.LatestImage(context.Background(), host+"/private/app", "1.0.0", "", ScopeAll); errkind.Of(err) != errkind.Auth {
 		t.Errorf("403 from the registry: kind = %q (%v), want auth", errkind.Of(err), err)
 	}

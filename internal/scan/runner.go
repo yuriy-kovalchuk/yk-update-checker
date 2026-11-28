@@ -125,8 +125,9 @@ func (r *Runner) Run(ctx context.Context) (results []Result, repoErrs []error, e
 			return // interrupted: not scanned, so its previous report stands
 		}
 		if r.opts.OnRepo != nil {
-			if hookErr := r.opts.OnRepo(repo.Name, repoResults, err); err == nil {
-				err = hookErr // a report that was not stored is a failed repository
+			// a report that was not stored is a failed repository, whatever the scan itself did
+			if hookErr := r.opts.OnRepo(repo.Name, repoResults, err); hookErr != nil {
+				err = errors.Join(err, hookErr)
 			}
 		}
 		mu.Lock()
@@ -143,7 +144,7 @@ func (r *Runner) Run(ctx context.Context) (results []Result, repoErrs []error, e
 		return nil, nil, fmt.Errorf("scan interrupted: %w", ctxErr)
 	}
 	if len(repoErrs) == len(r.opts.Repos) {
-		return nil, nil, fmt.Errorf("all repos failed to sync: %w", errors.Join(repoErrs...))
+		return nil, nil, fmt.Errorf("all repos failed: %w", errors.Join(repoErrs...))
 	}
 	return results, repoErrs, nil
 }

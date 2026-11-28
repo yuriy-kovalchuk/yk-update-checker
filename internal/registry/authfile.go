@@ -14,7 +14,7 @@ import (
 // WithRegistryAuthFile authenticates to registries from a Docker config file (.dockerconfigjson).
 func WithRegistryAuthFile(path string) CacheOption {
 	return func(c *IndexCache) {
-		c.keychain = authn.NewMultiKeychain(authFileKeychain{path: path}, c.keychain)
+		c.keychain = authFileKeychain{path: path}
 	}
 }
 

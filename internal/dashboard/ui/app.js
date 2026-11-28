@@ -10,36 +10,9 @@ const CATS = [
   { id: 'fluxcd', label: 'FluxCD releases', logo: 'flux.svg', kind: 'Flux HelmRelease', blurb: 'HelmRelease chart versions' },
 ];
 
-// Material Icons (Apache 2.0): every glyph in the UI, checked by TestDashboardIconsResolve.
-const ICONS = {
-  arrow_forward: '<path d="m12 4-1.41 1.41L16.17 11H4v2h12.17l-5.58 5.59L12 20l8-8z"/>',
-  arrow_upward: '<path d="m4 12 1.41 1.41L11 7.83V20h2V7.83l5.58 5.59L20 12l-8-8-8 8z"/>',
-  block: '<path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zM4 12c0-4.42 3.58-8 8-8 1.85 0 3.55.63 4.9 1.69L5.69 16.9A7.902 7.902 0 0 1 4 12zm8 8c-1.85 0-3.55-.63-4.9-1.69L18.31 7.1A7.902 7.902 0 0 1 20 12c0 4.42-3.58 8-8 8z"/>',
-  bolt: '<path d="M11 21h-1l1-7H7.5c-.58 0-.57-.32-.38-.66.19-.34.05-.08.07-.12C8.48 10.94 10.42 7.54 13 3h1l-1 7h3.5c.49 0 .56.33.47.51l-.07.15C12.96 17.55 11 21 11 21z"/>',
-  build: '<path d="m22.7 19-9.1-9.1c.9-2.3.4-5-1.5-6.9-2-2-5-2.4-7.4-1.3L9 6 6 9 1.6 4.7C.4 7.1.9 10.1 2.9 12.1c1.9 1.9 4.6 2.4 6.9 1.5l9.1 9.1c.4.4 1 .4 1.4 0l2.3-2.3c.5-.4.5-1.1.1-1.4z"/>',
-  calendar_today: '<path d="M20 3h-1V1h-2v2H7V1H5v2H4c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm0 18H4V8h16v13z"/>',
-  category: '<path d="m12 2-5.5 9h11z"/><path d="M3 13.5h8v8H3z"/>',
-  check: '<path d="M9 16.17 4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"/>',
-  check_circle: '<path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-2 15-5-5 1.41-1.41L10 14.17l7.59-7.59L19 8l-9 9z"/>',
-  chevron_right: '<path d="M10 6 8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z"/>',
-  close: '<path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/>',
-  compare_arrows: '<path d="M9.01 14H2v2h7.01v3L13 15l-3.99-4v3zm5.98-1v-3H22V8h-7.01V5L11 9l3.99 4z"/>',
-  content_copy: '<path d="M16 1H4c-1.1 0-2 .9-2 2v14h2V3h12V1zm3 4H8c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h11c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm0 16H8V7h11v14z"/>',
-  dashboard: '<path d="M3 13h8V3H3v10zm0 8h8v-6H3v6zm10 0h8V11h-8v10zm0-18v6h8V3h-8z"/>',
-  done_all: '<path d="m18 7-1.41-1.41-6.34 6.34 1.41 1.41L18 7zm4.24-1.41L11.66 16.17 7.48 12l-1.41 1.41L11.66 19l12-12-1.42-1.41zM.41 13.41 6 19l1.41-1.41L1.83 12 .41 13.41z"/>',
-  error: '<path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 15h-2v-2h2v2zm0-4h-2V7h2v6z"/>',
-  expand_more: '<path d="M16.59 8.59 12 13.17 7.41 8.59 6 10l6 6 6-6z"/>',
-  help_outline: '<path d="M11 18h2v-2h-2v2zm1-16C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8zm0-14c-2.21 0-4 1.79-4 4h2c0-1.1.9-2 2-2s2 .9 2 2c0 2-3 1.75-3 5h2c0-2.25 3-2.5 3-5 0-2.21-1.79-4-4-4z"/>',
-  info: '<path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 15h-2v-6h2v6zm0-8h-2V7h2v2z"/>',
-  inventory: '<path d="M20 2H4c-1 0-2 .9-2 2v3.01c0 .72.43 1.34 1 1.69V20c0 1.1 1.1 2 2 2h14c.9 0 2-.9 2-2V8.7c.57-.35 1-.97 1-1.69V4c0-1.1-1-2-2-2zm-5 12H9v-2h6v2zm5-7H4V4h16v3z"/>',
-  label: '<path d="M17.63 5.84C17.27 5.33 16.67 5 16 5L5 5.01C3.9 5.01 3 5.9 3 7v10c0 1.1.9 1.99 2 1.99L16 19c.67 0 1.27-.33 1.63-.84L22 12l-4.37-6.16z"/>',
-  refresh: '<path d="M17.65 6.35A7.958 7.958 0 0 0 12 4c-4.42 0-7.99 3.58-7.99 8s3.57 8 7.99 8c3.73 0 6.84-2.55 7.73-6h-2.08A5.99 5.99 0 0 1 12 18c-3.31 0-6-2.69-6-6s2.69-6 6-6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z"/>',
-  schedule: '<path d="M11.99 2C6.47 2 2 6.48 2 12s4.47 10 9.99 10C17.52 22 22 17.52 22 12S17.52 2 11.99 2zM12 20c-4.42 0-8-3.58-8-8s3.58-8 8-8 8 3.58 8 8-3.58 8-8 8z"/><path d="M12.5 7H11v6l5.25 3.15.75-1.23-4.5-2.67z"/>',
-  search: '<path d="M15.5 14h-.79l-.28-.27A6.471 6.471 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"/>',
-  speed: '<path d="m20.38 8.57-1.23 1.85a8 8 0 0 1-.22 7.58H5.07A8 8 0 0 1 15.58 6.85l1.85-1.23A10 10 0 0 0 3.35 19a2 2 0 0 0 1.72 1h13.85a2 2 0 0 0 1.74-1 10 10 0 0 0-.27-10.44zm-9.79 6.84a2 2 0 0 0 2.83 0l5.66-8.49-8.49 5.66a2 2 0 0 0 0 2.83z"/>',
-  timeline: '<path d="M23 8c0 1.1-.9 2-2 2a1.7 1.7 0 0 1-.51-.07l-3.56 3.55c.05.16.07.34.07.52 0 1.1-.9 2-2 2s-2-.9-2-2c0-.18.02-.36.07-.52l-2.55-2.55c-.16.05-.34.07-.52.07s-.36-.02-.52-.07l-4.55 4.56c.05.16.07.33.07.51 0 1.1-.9 2-2 2s-2-.9-2-2 .9-2 2-2c.18 0 .35.02.51.07l4.56-4.55C8.02 9.36 8 9.18 8 9c0-1.1.9-2 2-2s2 .9 2 2c0 .18-.02.36-.07.52l2.55 2.55c.16-.05.34-.07.52-.07s.36.02.52.07l3.55-3.56A1.7 1.7 0 0 1 19 8c0-1.1.9-2 2-2s2 .9 2 2z"/>',
-  update: '<path d="M21 10.12h-6.78l2.74-2.82c-2.73-2.7-7.15-2.8-9.88-.1-2.73 2.71-2.73 7.08 0 9.79s7.15 2.71 9.88 0C18.32 15.65 19 14.08 19 12.1h2c0 1.98-.88 4.55-2.64 6.29-3.51 3.48-9.21 3.48-12.72 0-3.5-3.47-3.53-9.11-.02-12.58s9.14-3.47 12.65 0L21 3v7.12zM12.5 8v4.25l3.5 2.08-.72 1.21L11 13V8h1.5z"/>',
-};
+// Material Icons (Apache 2.0, icons/LICENSE): every glyph is a mask over currentColor; app.css holds
+// one .i-NAME line per glyph, and TestDashboardIconsResolve checks that every name the UI draws
+// resolves to a file.
 
 // A version's shape decides the glyph beside it in the details row.
 const KIND_ICON = {
@@ -101,24 +74,24 @@ const prefs = { view: 'attention', showCurrent: false, ...loadPrefs() };
 const $ = (id) => document.getElementById(id);
 const esc = (v) => String(v == null ? '' : v).replace(/[&<>"']/g, (c) => (
   { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const ic = (name, cls) => {
-  const paths = ICONS[name];
-  return paths ? `<svg class="icon${cls ? ' ' + cls : ''}" viewBox="0 0 24 24" aria-hidden="true">${paths}</svg>` : '';
-};
+const ic = (name, cls) => `<span class="icon i-${name}${cls ? ' ' + cls : ''}" aria-hidden="true"></span>`;
 const plural = (n, word, many) => `${n} ${n === 1 ? word : many || `${word}s`}`;
 
 async function init() {
-  hydrateIcons();
   renderKinds();
+  // The collapsed rail shows icons only, so each link carries its label as a tooltip.
+  for (const link of document.querySelectorAll('.rail .rail-item')) {
+    const label = link.querySelector('span:not(.icon):not(.count)');
+    if (label) link.title = label.textContent.trim();
+  }
   $('scan-btn').addEventListener('click', () => triggerScan());
   $('q').addEventListener('input', (e) => { filters.q = e.target.value.trim().toLowerCase(); render(); });
-  $('f-repo').addEventListener('change', (e) => { filters.repo = e.target.value; render(); });
-  $('f-scope').addEventListener('change', (e) => { filters.scope = e.target.value; render(); });
-  $('f-cat').addEventListener('change', (e) => { filters.cat = e.target.value; render(); });
-  for (const link of document.querySelectorAll('.nav-link[data-view]')) {
+  $('f-repo').addEventListener('change', (e) => { filters.repo = e.target.value; e.target.toggleAttribute('data-default', e.target.value === ''); render(); });
+  $('f-scope').addEventListener('change', (e) => { filters.scope = e.target.value; e.target.toggleAttribute('data-default', e.target.value === ''); render(); });
+  for (const link of document.querySelectorAll('.rail-item[data-view]')) {
     link.addEventListener('click', () => { prefs.view = link.dataset.view; savePrefs(); render(); });
   }
-  for (const link of document.querySelectorAll('.nav-link[data-cat]')) {
+  for (const link of document.querySelectorAll('.rail-item[data-cat]')) {
     link.addEventListener('click', () => { filters.cat = link.dataset.cat; render(); });
   }
   $('stats').addEventListener('click', (e) => {
@@ -140,22 +113,36 @@ async function init() {
     if (e.key === 'r' && canScan()) { e.preventDefault(); triggerScan(); }
   });
 
+  // Appearance: the colour scheme and the drawer's width are the person's own; theme.js applied
+  // the stored choice before the page painted, this keeps the menu and the rail in step.
+  document.addEventListener('click', (e) => {
+    const theme = e.target.closest('[data-theme-set]');
+    if (theme) {
+      const value = theme.dataset.themeSet;
+      const root = document.documentElement;
+      if (value === 'system') root.removeAttribute('data-theme');
+      else root.setAttribute('data-theme', value);
+      try { localStorage.setItem('update-checker-theme', value === 'system' ? '' : value); } catch { /* storage refused */ }
+      syncAppearance();
+      $('theme-menu').open = false;
+      return;
+    }
+    if (e.target.closest('[data-rail-set], [data-rail-toggle]')) {
+      setRail(document.documentElement.getAttribute('data-rail') !== 'mini');
+      $('theme-menu').open = false;
+    }
+  });
+  syncAppearance();
+
   await refreshStatus();
   await loadResults();
   setInterval(pollIdle, POLL_IDLE);
 }
 
-// One link and one picker option per CATS entry, so the kinds are spelled in one place.
+// One link per CATS entry, so the kinds are spelled in one place.
 function renderKinds() {
-  $('kind-links').innerHTML = CATS.map((c) => `<button class="nav-link" type="button" data-cat="${c.id}">`
-    + `${logo(c.id, true)}${esc(c.label)}<span class="nav-count" id="c-${c.id}"></span></button>`).join('');
-  $('f-cat').innerHTML = '<option value="">all kinds</option>'
-    + CATS.map((c) => `<option value="${c.id}">${esc(c.label)}</option>`).join('');
-}
-
-// The static chrome names its icons in data-icon so ICONS stays the only source of paths.
-function hydrateIcons() {
-  for (const el of Array.from(document.querySelectorAll('[data-icon]'))) el.innerHTML = ic(el.dataset.icon);
+  $('kind-links').innerHTML = CATS.map((c) => `<button class="rail-item" type="button" data-cat="${c.id}">`
+    + `${logo(c.id, true)}<span>${esc(c.label)}</span><span class="count" id="c-${c.id}"></span></button>`).join('');
 }
 
 // Per-viewer conveniences only; the page works the same without storage.
@@ -164,6 +151,28 @@ function loadPrefs() {
 }
 function savePrefs() {
   try { localStorage.setItem(STORE_KEY, JSON.stringify(prefs)); } catch { /* storage unavailable */ }
+}
+
+// The menu's checks and the rail toggle's label say what the page currently does.
+function syncAppearance() {
+  const theme = document.documentElement.getAttribute('data-theme') || 'system';
+  for (const b of document.querySelectorAll('[data-theme-set]')) {
+    b.setAttribute('aria-checked', String(b.dataset.themeSet === theme));
+  }
+  const mini = document.documentElement.getAttribute('data-rail') === 'mini';
+  for (const b of document.querySelectorAll('[data-rail-set]')) b.setAttribute('aria-checked', String(mini));
+  for (const b of document.querySelectorAll('[data-rail-toggle]')) {
+    const label = mini ? 'Expand navigation' : 'Collapse navigation';
+    b.setAttribute('aria-label', label);
+    b.title = label;
+  }
+}
+
+function setRail(mini) {
+  const root = document.documentElement;
+  if (mini) root.setAttribute('data-rail', 'mini'); else root.removeAttribute('data-rail');
+  try { localStorage.setItem('update-checker-rail', mini ? 'mini' : ''); } catch { /* storage refused: the choice lasts this page view */ }
+  syncAppearance();
 }
 
 // ---------- data ----------
@@ -289,7 +298,7 @@ function stateOf(r) {
 const rankOf = (state) => STATES.indexOf(state);
 const worst = (states) => states.reduce((a, b) => (rankOf(b) < rankOf(a) ? b : a), 'ok');
 
-// The repo filter scopes the whole view, counts included; the others narrow only the tables.
+// The repo filter scopes the whole view, counts included; the kind also scopes the chips, the others narrow only the tables.
 function renderRepoFilter() {
   const sel = $('f-repo');
   const repos = [...new Set(results.map((r) => r.source).filter(Boolean))].sort();
@@ -297,6 +306,7 @@ function renderRepoFilter() {
   sel.innerHTML = '<option value="">all repos</option>'
     + repos.map((s) => `<option value="${esc(s)}">${esc(s)}</option>`).join('');
   sel.value = filters.repo;
+  sel.toggleAttribute('data-default', sel.value === '');
 }
 
 const scoped = () => (filters.repo ? results.filter((r) => r.source === filters.repo) : results);
@@ -335,8 +345,9 @@ function buildGroups(rows) {
 
 // ---------- summary and filters ----------
 
+// The chips count what they would show: within the chosen repository and reference kind.
 function updateStats() {
-  const rows = scoped();
+  const rows = scoped().filter((r) => !filters.cat || r.type === filters.cat);
   for (const chip of document.querySelectorAll('#stats [data-tile]')) {
     const tile = chip.dataset.tile;
     const n = rows.filter(TILES[tile]).length;
@@ -346,22 +357,16 @@ function updateStats() {
   }
 }
 
-// Each drawer link shows the count it would show, within the chosen repository.
+// Each kind link counts its available updates within the chosen repository, as the Updates chip does.
 function updateSidebar() {
-  const counted = buildGroups(scoped());
-  const byCat = (id) => counted.filter((g) => !id || g.type === id).length;
+  const counted = scoped().filter(TILES.updates);
+  const byCat = (id) => counted.filter((r) => !id || r.type === id).length;
   $('c-all').textContent = byCat('') || '';
   for (const c of CATS) $(`c-${c.id}`).textContent = byCat(c.id) || '';
-  const kinds = $('f-cat');
-  for (const opt of kinds.options) {
-    const cat = CATS.find((c) => c.id === opt.value);
-    if (cat) opt.textContent = `${cat.label} (${byCat(cat.id)})`;
-  }
-  kinds.value = filters.cat;
-  for (const link of document.querySelectorAll('.nav-link[data-cat]')) {
+  for (const link of document.querySelectorAll('.rail-item[data-cat]')) {
     link.setAttribute('aria-pressed', String(link.dataset.cat === filters.cat));
   }
-  for (const link of document.querySelectorAll('.nav-link[data-view]')) {
+  for (const link of document.querySelectorAll('.rail-item[data-view]')) {
     link.setAttribute('aria-pressed', String(link.dataset.view === prefs.view));
   }
   const repos = new Set(results.map((r) => r.source).filter(Boolean));
@@ -391,8 +396,8 @@ function render() {
   renderCount(rows, groups);
 
   if (!groups.length) {
-    $('tables').innerHTML = card('ic:search', 'No results to show', '',
-      `<div class="empty">${results.length ? 'nothing matches the current filters.' : 'no scan results yet — start a scan.'}</div>`);
+    $('tables').innerHTML = `<section class="card"><div class="empty-state">${ic('search')}
+      <p>${results.length ? 'Nothing matches the current filters.' : 'No scan results yet — start a scan.'}</p></div></section>`;
     return;
   }
   $('tables').innerHTML = prefs.view === 'category' ? renderByCategory(groups) : renderByAttention(groups);
@@ -402,23 +407,26 @@ function renderByAttention(groups) {
   const attention = groups.filter((g) => g.state !== 'ok');
 
   const head = attention.length
-    ? card('ic:bolt', 'Needs attention', plural(attention.length, 'dependency', 'dependencies'), tableHTML(attention))
+    ? card('ic:bolt', 'Needs attention', plural(checksOf(attention), 'check'), tableHTML(attention), updatesOf(attention))
     : card('ic:done_all', 'Nothing needs attention', '',
-      `<div class="empty">All ${plural(checksOf(groups), 'check')} up to date.</div>`);
+      `<div class="empty-state">${ic('check_circle')}<p>All ${plural(checksOf(groups), 'check')} up to date.</p></div>`);
   return currentGroups.length ? head + currentCard(currentGroups) : head;
 }
 
 // Up to date stays reachable but out of the way: a collapsed card that fills itself on open.
 function currentCard(current) {
   const open = prefs.showCurrent;
-  return `<details class="card" id="card-current"${open ? ' open' : ''}>
-  <summary class="card-head"><span class="title">${ic('expand_more', 'caret')}Up to date</span>
+  return `<details class="card flush" id="card-current"${open ? ' open' : ''}>
+  <summary class="cardhead"><span class="title">${ic('expand_more', 'caret')}Up to date</span>
+    <div class="spacer"></div>
     <span class="card-sub">${plural(current.length, 'dependency', 'dependencies')} · ${plural(checksOf(current), 'check')}</span></summary>
   <div data-body>${open ? tableHTML(current) : ''}</div>
 </details>`;
 }
 
 const checksOf = (groups) => groups.reduce((n, g) => n + g.lines.reduce((m, l) => m + l.users.length, 0), 0);
+// The references with an update available, counted as the Updates chip and the rail count them.
+const updatesOf = (groups) => groups.flatMap((g) => g.lines.flatMap((l) => l.users)).filter(TILES.updates).length;
 
 function renderByCategory(groups) {
   const order = (id) => { const i = CATS.findIndex((c) => c.id === id); return i < 0 ? 99 : i; };
@@ -426,22 +434,22 @@ function renderByCategory(groups) {
   return types.map((type) => {
     const meta = CATS.find((c) => c.id === type) || { label: type || 'Uncategorised', blurb: '' };
     const gs = groups.filter((g) => g.type === type);
-    const sub = [meta.blurb, plural(gs.length, 'dependency', 'dependencies')].filter(Boolean).join(' · ');
-    return card(logo(type, true) || 'ic:help_outline', meta.label, sub, tableHTML(gs));
+    const sub = [meta.blurb, plural(checksOf(gs), 'check')].filter(Boolean).join(' · ');
+    return card(logo(type, true) || 'ic:help_outline', meta.label, sub, tableHTML(gs), updatesOf(gs));
   }).join('');
 }
 
-// mark is an icon name with an "ic:" prefix, or the logo markup itself.
-function card(mark, title, subHTML, body) {
+// mark is an icon name with an "ic:" prefix, or the logo markup itself; updates is the pill beside the title, hidden at 0.
+function card(mark, title, subHTML, body, updates) {
   const glyph = mark.startsWith('ic:') ? ic(mark.slice(3)) : mark;
-  return `<section class="card">
-  <div class="card-head"><span class="title">${glyph}${esc(title)}</span>${subHTML ? `<span class="card-sub">${subHTML}</span>` : ''}</div>
+  return `<section class="card flush">
+  <div class="cardhead">${glyph}<h2>${esc(title)}</h2>${updates ? `<span class="count" title="${plural(updates, 'available update')}">${updates}</span>` : ''}<div class="spacer"></div>${subHTML ? `<span class="card-sub">${subHTML}</span>` : ''}</div>
   ${body}
 </section>`;
 }
 
 function tableHTML(groups) {
-  return `<div class="table-scroll"><table>
+  return `<div class="table-wrap"><table class="table">
   <thead><tr><th class="col-status">Status</th><th>Reference</th><th>Version</th><th class="col-notes">Notes</th><th class="col-caret"></th></tr></thead>
   <tbody>${groups.map(rowHTML).join('')}</tbody>
 </table></div>`;
@@ -584,12 +592,14 @@ function detailFor(l) {
 
 const fact = (k, v) => `<dt>${k}</dt><dd>${v}</dd>`;
 
-// The kind's project logo: decorative beside its label, otherwise named after the kind.
+// The kind's project logo: a mask beside its label, otherwise named after the kind.
 function logo(type, decorative) {
   const cat = CATS.find((c) => c.id === type);
   if (!cat) return '';
-  const label = decorative ? 'alt="" aria-hidden="true"' : `alt="${esc(cat.kind)}" title="${esc(cat.kind)}"`;
-  return `<img class="logo" src="/assets/logos/${cat.logo}" ${label}>`;
+  const cls = `icon logo-${cat.logo.replace('.svg', '')}`;
+  return decorative
+    ? `<span class="${cls}" aria-hidden="true"></span>`
+    : `<span class="${cls}" title="${esc(cat.kind)}"></span>`;
 }
 
 // The note minus the skipped-tag reasons, which the details row already lists.

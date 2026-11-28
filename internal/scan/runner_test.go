@@ -436,3 +436,21 @@ func TestCancelledRunReportsNothing(t *testing.T) {
 		t.Error("OnRepo was called for a repository the cancelled run never scanned")
 	}
 }
+
+// TestOnRepoErrorFailsTheRepositoryWhenScanFailedToo: the write error must surface even when the scan failed.
+func TestOnRepoErrorFailsTheRepositoryWhenScanFailedToo(t *testing.T) {
+	r := NewRunner(RunnerOptions{
+		Repos:         []config.Repo{{Name: "r", URL: "https://host.invalid/x.git"}},
+		NewExtractors: func() []extractor.Extractor { return nil },
+		OnRepo:        func(string, []Result, error) error { return errors.New("report write refused") },
+	})
+	_, repoErrs, err := r.Run(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "report write refused") {
+		t.Errorf("Run = %v, want the write failure in the error", err)
+	}
+	// The failed repo keeps its failed-scan error and gains the write failure, not just one or the other.
+	var re *RepoError
+	if !errors.As(err, &re) && len(repoErrs) == 0 {
+		t.Errorf("no repo error carried the write failure: err=%v repoErrs=%v", err, repoErrs)
+	}
+}

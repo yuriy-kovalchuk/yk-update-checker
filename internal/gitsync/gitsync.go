@@ -50,22 +50,22 @@ func (s *Syncer) clone(ctx context.Context, repo config.Repo, dest string, env [
 		return err
 	}
 	// "--" ends option parsing: without it a URL beginning with "-" is read by git as an option ("-c protocol.ext.allow=always") rather than a URL.
-	return s.git(ctx, env, "clone", "--depth=1", "--single-branch", "--", repo.URL, dest)
+	return s.git(ctx, env, dest, "clone", "--depth=1", "--single-branch", "--", repo.URL, dest)
 }
 
 func (s *Syncer) fetch(ctx context.Context, repo config.Repo, dest string, env []string) error {
 	// Reset the remote URL in case a cached clone predates the current config (older versions embedded credentials in the URL; tokens also rotate).
-	if err := s.git(ctx, gitEnv(nil), "-C", dest, "remote", "set-url", "origin", "--", repo.URL); err != nil {
+	if err := s.git(ctx, gitEnv(nil), dest, "-C", dest, "remote", "set-url", "origin", "--", repo.URL); err != nil {
 		return err
 	}
-	if err := s.git(ctx, env, "-C", dest, "fetch", "--depth=1", "origin"); err != nil {
+	if err := s.git(ctx, env, dest, "-C", dest, "fetch", "--depth=1", "origin"); err != nil {
 		return err
 	}
-	return s.git(ctx, gitEnv(nil), "-C", dest, "reset", "--hard", "FETCH_HEAD")
+	return s.git(ctx, gitEnv(nil), dest, "-C", dest, "reset", "--hard", "FETCH_HEAD")
 }
 
-// git runs one git command with env as its whole environment.
-func (s *Syncer) git(ctx context.Context, env []string, args ...string) error {
+// git runs one git command with env as its whole environment, redacting redact from the failure message.
+func (s *Syncer) git(ctx context.Context, env []string, redact string, args ...string) error {
 	if s.commandTimeout > 0 {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, s.commandTimeout)
@@ -80,6 +80,10 @@ func (s *Syncer) git(ctx context.Context, env []string, args ...string) error {
 			sub = args[2]
 		}
 		output := strings.TrimSpace(string(out))
+		// git reports the temp workspace it operated on; it is not the report's business
+		if redact != "" {
+			output = strings.ReplaceAll(output, redact, "<repo>")
+		}
 		return errkind.Wrap(gitKind(ctx, output), fmt.Errorf("git %s: %w\n%s", sub, err, output))
 	}
 	return nil
