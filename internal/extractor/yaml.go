@@ -6,7 +6,7 @@ import (
 	"io"
 	"log/slog"
 
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v3"
 )
 
 // decodeDocuments returns the root node of every document in a YAML file.
