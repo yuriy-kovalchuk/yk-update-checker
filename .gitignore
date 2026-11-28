@@ -23,6 +23,7 @@ Thumbs.db
 # IDEs
 .idea/
 .vscode/
+.ykode/
 *.swp
 *.swo
 
