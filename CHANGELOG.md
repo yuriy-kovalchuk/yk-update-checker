@@ -4,7 +4,7 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.4.5] - 2026-11-28
 
 ### Changed
 - **The dashboard now uses the YKloud house style** (Material 3, shared with `ykloud`) instead of the Google Cloud console look: dark is the default scheme with light a choice, density from the house tokens (52px app bar, 40px rows, 32px controls), the brand on a tonal mark, and the same outlined-card/tonal-chip component set the tables already used
@@ -15,6 +15,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 - **Dashboard counts all mean "available updates"**: the rail's reference-kind links and the card pills (Needs attention, each By category card) counted every dependency, so "Container images 26" sat beside an Updates chip of 16. They now count references with an update available, as the Updates chip does, and hide at zero; the state chips also follow the selected reference kind, so a chip's number is what clicking it shows
+- **Git failure messages no longer leak the temp workspace**: git names the temporary checkout it operated on, and the error rides the report — the workspace path is redacted (`<repo>`) instead
+- **A repository whose report cannot be stored now fails**: a scan that failed discarded the write error entirely, so a repository could look clean while its report never reached the API — the write error is now joined to the repository error whatever the scan did
 - **Registry lookups no longer use the local Docker login**: without `registry_auth_file` the scanner fell back to go-containerregistry's default keychain, which reads `~/.docker/config.json` and runs `credHelpers`/`credsStore` programs — a local `make run` sent your own registry credentials to every scanned registry. Lookups are now anonymous unless the auth file names the host
 
 ## [0.4.4] - 2026-11-12
