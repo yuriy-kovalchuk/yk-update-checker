@@ -298,7 +298,7 @@ function stateOf(r) {
 const rankOf = (state) => STATES.indexOf(state);
 const worst = (states) => states.reduce((a, b) => (rankOf(b) < rankOf(a) ? b : a), 'ok');
 
-// The repo filter scopes the whole view, counts included; the others narrow only the tables.
+// The repo filter scopes the whole view, counts included; the kind also scopes the chips, the others narrow only the tables.
 function renderRepoFilter() {
   const sel = $('f-repo');
   const repos = [...new Set(results.map((r) => r.source).filter(Boolean))].sort();
@@ -345,8 +345,9 @@ function buildGroups(rows) {
 
 // ---------- summary and filters ----------
 
+// The chips count what they would show: within the chosen repository and reference kind.
 function updateStats() {
-  const rows = scoped();
+  const rows = scoped().filter((r) => !filters.cat || r.type === filters.cat);
   for (const chip of document.querySelectorAll('#stats [data-tile]')) {
     const tile = chip.dataset.tile;
     const n = rows.filter(TILES[tile]).length;
@@ -356,10 +357,10 @@ function updateStats() {
   }
 }
 
-// Each drawer link shows the count it would show, within the chosen repository.
+// Each kind link counts its available updates within the chosen repository, as the Updates chip does.
 function updateSidebar() {
-  const counted = buildGroups(scoped());
-  const byCat = (id) => counted.filter((g) => !id || g.type === id).length;
+  const counted = scoped().filter(TILES.updates);
+  const byCat = (id) => counted.filter((r) => !id || r.type === id).length;
   $('c-all').textContent = byCat('') || '';
   for (const c of CATS) $(`c-${c.id}`).textContent = byCat(c.id) || '';
   for (const link of document.querySelectorAll('.rail-item[data-cat]')) {
@@ -406,7 +407,7 @@ function renderByAttention(groups) {
   const attention = groups.filter((g) => g.state !== 'ok');
 
   const head = attention.length
-    ? card('ic:bolt', 'Needs attention', plural(checksOf(attention), 'check'), tableHTML(attention), attention.length)
+    ? card('ic:bolt', 'Needs attention', plural(checksOf(attention), 'check'), tableHTML(attention), updatesOf(attention))
     : card('ic:done_all', 'Nothing needs attention', '',
       `<div class="empty-state">${ic('check_circle')}<p>All ${plural(checksOf(groups), 'check')} up to date.</p></div>`);
   return currentGroups.length ? head + currentCard(currentGroups) : head;
@@ -424,6 +425,8 @@ function currentCard(current) {
 }
 
 const checksOf = (groups) => groups.reduce((n, g) => n + g.lines.reduce((m, l) => m + l.users.length, 0), 0);
+// The references with an update available, counted as the Updates chip and the rail count them.
+const updatesOf = (groups) => groups.flatMap((g) => g.lines.flatMap((l) => l.users)).filter(TILES.updates).length;
 
 function renderByCategory(groups) {
   const order = (id) => { const i = CATS.findIndex((c) => c.id === id); return i < 0 ? 99 : i; };
@@ -432,15 +435,15 @@ function renderByCategory(groups) {
     const meta = CATS.find((c) => c.id === type) || { label: type || 'Uncategorised', blurb: '' };
     const gs = groups.filter((g) => g.type === type);
     const sub = [meta.blurb, plural(checksOf(gs), 'check')].filter(Boolean).join(' · ');
-    return card(logo(type, true) || 'ic:help_outline', meta.label, sub, tableHTML(gs), gs.length);
+    return card(logo(type, true) || 'ic:help_outline', meta.label, sub, tableHTML(gs), updatesOf(gs));
   }).join('');
 }
 
-// mark is an icon name with an "ic:" prefix, or the logo markup itself; count is the pill beside the title.
-function card(mark, title, subHTML, body, count) {
+// mark is an icon name with an "ic:" prefix, or the logo markup itself; updates is the pill beside the title, hidden at 0.
+function card(mark, title, subHTML, body, updates) {
   const glyph = mark.startsWith('ic:') ? ic(mark.slice(3)) : mark;
   return `<section class="card flush">
-  <div class="cardhead">${glyph}<h2>${esc(title)}</h2>${count != null ? `<span class="count">${count}</span>` : ''}<div class="spacer"></div>${subHTML ? `<span class="card-sub">${subHTML}</span>` : ''}</div>
+  <div class="cardhead">${glyph}<h2>${esc(title)}</h2>${updates ? `<span class="count" title="${plural(updates, 'available update')}">${updates}</span>` : ''}<div class="spacer"></div>${subHTML ? `<span class="card-sub">${subHTML}</span>` : ''}</div>
   ${body}
 </section>`;
 }

@@ -13,6 +13,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **Narrow screens reflow the new chrome**: below 900px the rail becomes one horizontally scrollable row above the content (the reference-kind links join it instead of a kind `<select>`), the version chip drops out of the bar, and the Notes column hides until a row stacks; below 600px the page head stacks and each dependency becomes a stacked row. Checked at 1440, 900 and 390 CSS px, light and dark, full and mini rail, with no horizontal page scroll
 - `docs/assets/Dashboard.png` was regenerated
 
+### Fixed
+- **Dashboard counts all mean "available updates"**: the rail's reference-kind links and the card pills (Needs attention, each By category card) counted every dependency, so "Container images 26" sat beside an Updates chip of 16. They now count references with an update available, as the Updates chip does, and hide at zero; the state chips also follow the selected reference kind, so a chip's number is what clicking it shows
+
 ## [0.4.4] - 2026-11-12
 
 ### Changed
