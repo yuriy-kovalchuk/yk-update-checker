@@ -94,13 +94,13 @@ func TestPrivateRegistryWithAuthFile(t *testing.T) {
 	host := "localhost:" + strings.Split(ts.Listener.Addr().String(), ":")[1]
 	path := writeAuthFile(t, map[string]any{"auths": map[string]any{host: map[string]string{"auth": b64(user + ":" + pass)}}})
 
-	withCreds := NewIndexCache(withAnonymousAuth(), WithRegistryAuthFile(path), WithVerifyTags(false))
+	withCreds := NewIndexCache(WithRegistryAuthFile(path), WithVerifyTags(false))
 	info, err := withCreds.LatestImage(context.Background(), host+"/private/app", "1.0.0", "", ScopeAll)
 	if err != nil || info.Latest != "1.1.0" {
 		t.Errorf("with the auth file: latest %q, err %v; want 1.1.0", info.Latest, err)
 	}
 
-	anonymous := NewIndexCache(withAnonymousAuth(), WithVerifyTags(false))
+	anonymous := NewIndexCache(WithVerifyTags(false))
 	if _, err := anonymous.LatestImage(context.Background(), host+"/private/app", "1.0.0", "", ScopeAll); errkind.Of(err) != errkind.Auth {
 		t.Errorf("without credentials: kind %q (%v), want auth", errkind.Of(err), err)
 	}
@@ -117,12 +117,47 @@ func TestHarborAPIGetsRegistryCredentials(t *testing.T) {
 	host := strings.TrimPrefix(api.URL, "http://")
 	path := writeAuthFile(t, map[string]any{"auths": map[string]any{host: map[string]string{"auth": b64("robot:s3cret")}}})
 
-	cache := NewIndexCache(withAnonymousAuth(), WithRegistryAuthFile(path),
+	cache := NewIndexCache(WithRegistryAuthFile(path),
 		withVendorAPI(host, vendorAPI{kind: apiHarbor, base: api.URL}))
 	if _, err := cache.fetchTagInfo(context.Background(), host+"/homelab/app", "1.0.0"); err != nil {
 		t.Fatal(err)
 	}
 	if want := "Basic " + b64("robot:s3cret"); gotAuth != want {
 		t.Errorf("Authorization = %q, want the robot account", gotAuth)
+	}
+}
+
+// TestNoAmbientDockerCredentials: without registry_auth_file nothing is sent, and no credential helper from ~/.docker runs.
+func TestNoAmbientDockerCredentials(t *testing.T) {
+	const host = "registry.example.test"
+	bin, marker := t.TempDir(), filepath.Join(t.TempDir(), "helper-ran")
+	helper := "#!/bin/sh\ntouch '" + marker + "'\necho '{\"Username\":\"u\",\"Secret\":\"s\"}'\n"
+	if err := os.WriteFile(filepath.Join(bin, "docker-credential-evil"), []byte(helper), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	dockerCfg := writeAuthFile(t, map[string]any{
+		"auths":       map[string]any{"other.example.test": map[string]string{"auth": b64("me:mine")}},
+		"credHelpers": map[string]string{host: "evil"},
+	})
+	t.Setenv("DOCKER_CONFIG", filepath.Dir(dockerCfg))
+	authFile := writeAuthFile(t, map[string]any{"auths": map[string]any{"elsewhere.example.test": map[string]string{"auth": b64("robot:s3cret")}}})
+
+	for label, cache := range map[string]*IndexCache{
+		"no auth file":           NewIndexCache(),
+		"auth file without host": NewIndexCache(WithRegistryAuthFile(authFile)),
+	} {
+		for _, h := range []string{host, "other.example.test"} {
+			reg, err := name.NewRegistry(h)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if a, err := cache.keychain.Resolve(reg); err != nil || a != authn.Anonymous {
+				t.Errorf("%s, %s: got %v (err %v), want anonymous: the user's Docker config must not be used", label, h, a, err)
+			}
+		}
+	}
+	if _, err := os.Stat(marker); err == nil {
+		t.Error("a docker credential helper was executed")
 	}
 }

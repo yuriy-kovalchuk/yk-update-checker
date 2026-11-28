@@ -15,6 +15,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 - **Dashboard counts all mean "available updates"**: the rail's reference-kind links and the card pills (Needs attention, each By category card) counted every dependency, so "Container images 26" sat beside an Updates chip of 16. They now count references with an update available, as the Updates chip does, and hide at zero; the state chips also follow the selected reference kind, so a chip's number is what clicking it shows
+- **Registry lookups no longer use the local Docker login**: without `registry_auth_file` the scanner fell back to go-containerregistry's default keychain, which reads `~/.docker/config.json` and runs `credHelpers`/`credsStore` programs — a local `make run` sent your own registry credentials to every scanned registry. Lookups are now anonymous unless the auth file names the host
 
 ## [0.4.4] - 2026-11-12
 

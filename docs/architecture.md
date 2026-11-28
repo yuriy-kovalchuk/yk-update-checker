@@ -398,6 +398,7 @@ boundary it is given.
 Registry lookups are anonymous unless `registry_auth_file` names a Docker config file (the `.dockerconfigjson` of a `kubernetes.io/dockerconfigjson` Secret). The chart mounts `scanner.registryAuth.existingSecret` read-only, and only into the scan pod; a read-only robot account is enough.
 
 - Only the static `auths` entries are read. `credHelpers` / `credsStore` name programs to execute, and a mounted Secret must not be able to make the scanner run one.
+- Nothing ambient is consulted: not `~/.docker/config.json`, not `$DOCKER_CONFIG`, not a credential helper (`TestNoAmbientDockerCredentials`). go-containerregistry's `authn.DefaultKeychain` reads all three, so a local `make run` would otherwise send your own registry login to every scanned registry.
 - The file is read on every resolve, so a rotated Secret applies to the next scan without a restart. Registry clients, and the tokens they hold, are rebuilt for every scan.
 - A configured file that cannot be read fails `config.Load`.
 - For Harbor the same account is sent, as basic auth, to its artifacts API, and only to that registry's own host. Without it a private project answers 401 and its images get no push dates.

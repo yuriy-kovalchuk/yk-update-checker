@@ -40,7 +40,7 @@ type IndexCache struct {
 	transport    http.RoundTripper // policyTransport: every request goes through it
 	httpClient   *http.Client      // Helm index.yaml fetches
 	vendorClient *http.Client      // anonymous vendor tag APIs (Docker Hub, Quay, Harbor)
-	keychain     authn.Keychain
+	keychain     authn.Keychain    // anonymous unless registry_auth_file is set; never authn.DefaultKeychain, which runs credential helpers
 	// vendors overrides the vendor tag API per registry host; hosts absent here fall back to defaultVendorAPIs and then to vendorAPIFor's guess.
 	vendors map[string]vendorAPI
 
@@ -65,7 +65,7 @@ func NewIndexCache(opts ...CacheOption) *IndexCache {
 
 		limits:    defaultLimits(),
 		transport: policyTransport{next: http.DefaultTransport},
-		keychain:  authn.DefaultKeychain,
+		keychain:  authn.NewMultiKeychain(),
 		vendors:   make(map[string]vendorAPI),
 	}
 	c.httpClient = newHTTPClient(30*time.Second, c.transport)
