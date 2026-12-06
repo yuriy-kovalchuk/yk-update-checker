@@ -71,11 +71,6 @@ func Of(err error) Kind {
 		}
 		return Unreachable
 	}
-	var dnsErr *net.DNSError
-	var opErr *net.OpError
-	if errors.As(err, &dnsErr) || errors.As(err, &opErr) {
-		return Unreachable
-	}
 	return Other
 }
 

@@ -10,6 +10,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/yuriy-kovalchuk/yk-update-checker/internal/errkind"
+	"github.com/yuriy-kovalchuk/yk-update-checker/internal/extractor"
 	"github.com/yuriy-kovalchuk/yk-update-checker/internal/scan"
 )
 
@@ -27,7 +28,7 @@ type Writer struct {
 }
 
 // Repo records one repository's scan; a failed scan keeps its previous dependencies.
-func (w Writer) Repo(ctx context.Context, repo string, results []scan.Result, scanErr error) error {
+func (w Writer) Repo(ctx context.Context, repo string, results []scan.Result, skipped []extractor.SkippedRef, scanErr error) error {
 	now := metav1.Now().Rfc3339Copy()
 	rs, err := w.repoScan(ctx, repo)
 	if err != nil {
@@ -45,10 +46,15 @@ func (w Writer) Repo(ctx context.Context, repo string, results []scan.Result, sc
 		if st.Counts, err = w.dependencies(ctx, repo, results, now); err != nil {
 			return err
 		}
+		st.Skipped = skipped
 		st.Phase, st.LastSuccessTime = PhaseSucceeded, &now
 	}
 	rs.Labels = w.labels(nil)
-	run := Run{Time: now, Phase: st.Phase, Counts: st.Counts}
+	// A failed run checked nothing: its history entry carries no counts, not the previous success's.
+	run := Run{Time: now, Phase: st.Phase}
+	if scanErr == nil {
+		run.Counts = st.Counts
+	}
 	if st.Error != nil {
 		run.ErrorKind = st.Error.Kind
 	}

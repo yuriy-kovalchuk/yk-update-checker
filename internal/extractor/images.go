@@ -45,9 +45,10 @@ var containerListKeys = map[string]bool{
 	"ephemeralContainers": true,
 }
 
-// Extract returns one ref per distinct image per workload document.
-func (Images) Extract(f *File) (string, []Ref, error) {
+// Extract returns one ref per distinct image per workload document, plus the image strings no registry can answer.
+func (Images) Extract(f *File) (string, []Ref, []SkippedRef, error) {
 	var refs []Ref
+	var skipped []SkippedRef
 	seen := map[string]bool{}
 
 	for _, root := range f.Documents() {
@@ -67,6 +68,7 @@ func (Images) Extract(f *File) (string, []Ref, error) {
 		forEachImage(root, func(image string) {
 			ref, ok := parseImageRef(image)
 			if !ok {
+				skipped = append(skipped, SkippedRef{Name: image, Reason: refSkipReason(image)})
 				return
 			}
 			key := workload + "|" + ref.Repository + "|" + ref.Tag + "|" + ref.Digest
@@ -86,7 +88,7 @@ func (Images) Extract(f *File) (string, []Ref, error) {
 		})
 		refs = append(refs, docRefs...)
 	}
-	return "", refs, nil
+	return "", refs, skipped, nil
 }
 
 // isWorkloadKind rejects documents whose "image:" entries are schema definitions rather than containers.

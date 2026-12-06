@@ -1,0 +1,52 @@
+/* ----------------------------------------------------------------- icon -- */
+
+/* An icon is a mask over currentColor: it is the colour of whatever text it
+   sits in, so a selected rail item, an error and a button need no per-icon
+   colour. The files are Material Icons (icons/LICENSE); one .i-NAME line per
+   glyph, and the CNCF logos join them as .logo-NAME. */
+.icon {
+  display: inline-block;
+  flex: none;
+  width: 20px;
+  height: 20px;
+  background: currentColor;
+  -webkit-mask: var(--icon) center / contain no-repeat;
+  mask: var(--icon) center / contain no-repeat;
+}
+
+.i-arrow_forward { --icon: url("/assets/icons/arrow_forward.svg"); }
+.i-arrow_upward { --icon: url("/assets/icons/arrow_upward.svg"); }
+.i-block { --icon: url("/assets/icons/block.svg"); }
+.i-bolt { --icon: url("/assets/icons/bolt.svg"); }
+.i-build { --icon: url("/assets/icons/build.svg"); }
+.i-calendar_today { --icon: url("/assets/icons/calendar_today.svg"); }
+.i-category { --icon: url("/assets/icons/category.svg"); }
+.i-check { --icon: url("/assets/icons/check.svg"); }
+.i-check_circle { --icon: url("/assets/icons/check_circle.svg"); }
+.i-chevron_right { --icon: url("/assets/icons/chevron_right.svg"); }
+.i-close { --icon: url("/assets/icons/close.svg"); }
+.i-compare_arrows { --icon: url("/assets/icons/compare_arrows.svg"); }
+.i-content_copy { --icon: url("/assets/icons/content_copy.svg"); }
+.i-contrast { --icon: url("/assets/icons/contrast.svg"); }
+.i-dark_mode { --icon: url("/assets/icons/dark_mode.svg"); }
+.i-done_all { --icon: url("/assets/icons/done_all.svg"); }
+.i-error { --icon: url("/assets/icons/error.svg"); }
+.i-expand_more { --icon: url("/assets/icons/expand_more.svg"); }
+.i-help_outline { --icon: url("/assets/icons/help_outline.svg"); }
+.i-info { --icon: url("/assets/icons/info.svg"); }
+.i-inventory { --icon: url("/assets/icons/inventory.svg"); }
+.i-label { --icon: url("/assets/icons/label.svg"); }
+.i-light_mode { --icon: url("/assets/icons/light_mode.svg"); }
+.i-menu { --icon: url("/assets/icons/menu.svg"); }
+.i-refresh { --icon: url("/assets/icons/refresh.svg"); }
+.i-schedule { --icon: url("/assets/icons/schedule.svg"); }
+.i-search { --icon: url("/assets/icons/search.svg"); }
+.i-speed { --icon: url("/assets/icons/speed.svg"); }
+.i-timeline { --icon: url("/assets/icons/timeline.svg"); }
+.i-update { --icon: url("/assets/icons/update.svg"); }
+
+.logo-kubernetes { --icon: url("/assets/logos/kubernetes.svg"); }
+.logo-docker { --icon: url("/assets/logos/docker.svg"); }
+.logo-helm { --icon: url("/assets/logos/helm.svg"); }
+.logo-flux { --icon: url("/assets/logos/flux.svg"); }
+

@@ -1,0 +1,310 @@
+/* --------------------------------------------------------------- alert -- */
+
+/* A banner with its icon drawn by the stylesheet, so a banner the script
+   inserts carries the same icon as one the page renders. */
+.alert {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin-bottom: calc(var(--sp) * 2);
+  padding: 10px 14px;
+  border-radius: var(--r-sm);
+  background: var(--surface-highest);
+  color: var(--on-surface);
+}
+
+.alert::before {
+  content: "";
+  flex: none;
+  width: 18px;
+  height: 18px;
+  background: currentColor;
+  -webkit-mask: var(--icon) center / contain no-repeat;
+  mask: var(--icon) center / contain no-repeat;
+  --icon: url("/assets/icons/info.svg");
+}
+
+.alert-error {
+  background: var(--error-container);
+  color: var(--on-error-container);
+}
+
+.alert-error::before {
+  --icon: url("/assets/icons/error.svg");
+}
+
+.alert > span:last-child {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* ------------------------------------------------------- filter toolbar -- */
+
+/* The bar over the lists: search, filters, and how many rows are shown. */
+.toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 0 0 calc(var(--sp) * 2);
+}
+
+/* Material's search bar: a pill in the highest container, the icon leading. */
+.search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 280px;
+  max-width: 420px;
+  height: 34px;
+  padding: 0 12px;
+  border-radius: var(--r-full);
+  background: var(--surface-high);
+  color: var(--on-surface-variant);
+}
+
+.search .icon {
+  width: 18px;
+  height: 18px;
+}
+
+.search:focus-within {
+  box-shadow: inset 0 0 0 2px var(--primary);
+}
+
+.search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  background: none;
+  color: var(--on-surface);
+  font: 400 13px/18px var(--font);
+}
+
+.search input::placeholder {
+  color: var(--on-surface-variant);
+}
+
+.search kbd {
+  font-size: 11px;
+  color: var(--on-surface-variant);
+  background: var(--surface-highest);
+}
+
+/* A filter as a compact select: a pill with its label inside it. */
+.filter {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  height: 30px;
+  border: 1px solid var(--outline-variant);
+  border-radius: var(--r-full);
+  color: var(--on-surface-variant);
+  font-size: 12px;
+}
+
+.filter:has(select:not([data-default])) {
+  border-color: transparent;
+  background: var(--secondary-container);
+  color: var(--on-secondary-container);
+}
+
+.filter > span {
+  padding-left: 12px;
+  white-space: nowrap;
+}
+
+.filter select {
+  height: 100%;
+  max-width: 180px;
+  padding: 0 28px 0 6px;
+  border: 0;
+  background: none;
+  color: var(--on-surface);
+  font: 500 12px/16px var(--font);
+  appearance: none;
+  cursor: pointer;
+}
+
+.filter:has(select:not([data-default])) select {
+  color: inherit;
+}
+
+.filter::after {
+  content: "";
+  position: absolute;
+  right: 8px;
+  width: 16px;
+  height: 16px;
+  background: currentColor;
+  -webkit-mask: url("/assets/icons/expand_more.svg") center / contain no-repeat;
+  mask: url("/assets/icons/expand_more.svg") center / contain no-repeat;
+  pointer-events: none;
+}
+
+.filter select option {
+  background: var(--surface-high);
+  color: var(--on-surface);
+}
+
+.toolbar-count {
+  color: var(--on-surface-variant);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+/* --------------------------------------------------------- filter chips -- */
+
+/* The state counts are filter chips, not figures: each count is a filter, and
+   a chip with nothing to show hides. The chosen one takes a tonal fill in its
+   state's colour and a check in place of the state icon. */
+.chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: calc(var(--sp) * 2);
+}
+
+button.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 32px;
+  padding: 0 12px 0 8px;
+  border: 1px solid var(--outline-variant);
+  border-radius: var(--r-sm);
+  background: none;
+  color: var(--on-surface-variant);
+  font: 500 13px/18px var(--font);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+button.chip:hover {
+  background: color-mix(in srgb, var(--on-surface) var(--hover), transparent);
+}
+
+button.chip .icon {
+  width: 18px;
+  height: 18px;
+  color: var(--state, var(--on-surface-variant));
+}
+
+button.chip .count {
+  margin-left: 2px;
+  color: inherit;
+  opacity: .8;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+
+button.chip[aria-pressed="true"] {
+  border-color: transparent;
+  background: var(--state-container, var(--secondary-container));
+  color: var(--state-on, var(--on-secondary-container));
+}
+
+button.chip[aria-pressed="true"] .icon {
+  color: currentColor;
+}
+
+button.chip .chip-check {
+  display: none;
+}
+
+button.chip[aria-pressed="true"] .chip-icon {
+  display: none;
+}
+
+button.chip[aria-pressed="true"] .chip-check {
+  display: inline-block;
+}
+
+/* --------------------------------------------------------------- button -- */
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 18px;
+  border: 0;
+  border-radius: var(--r-full);
+  background: var(--primary);
+  color: var(--on-primary);
+  font: 500 13px/18px var(--font);
+  letter-spacing: .1px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color .15s, box-shadow .15s;
+}
+
+.btn:hover {
+  background: color-mix(in srgb, var(--on-primary) var(--hover), var(--primary));
+  box-shadow: 0 1px 2px rgba(0, 0, 0, .3), 0 1px 3px 1px rgba(0, 0, 0, .15);
+  text-decoration: none;
+}
+
+.btn:active {
+  background: color-mix(in srgb, var(--on-primary) var(--press), var(--primary));
+}
+
+.btn .icon {
+  width: 18px;
+  height: 18px;
+  margin-left: -6px;
+}
+
+.btn kbd {
+  margin-left: 4px;
+  color: inherit;
+  background: color-mix(in srgb, var(--on-primary) 18%, transparent);
+}
+
+.btn:disabled {
+  background: color-mix(in srgb, var(--on-surface) 12%, transparent);
+  color: color-mix(in srgb, var(--on-surface) 38%, transparent);
+  box-shadow: none;
+  cursor: default;
+}
+
+.btn:disabled kbd {
+  background: color-mix(in srgb, var(--on-surface) 12%, transparent);
+}
+
+.icon-btn {
+  display: inline-grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: var(--on-surface-variant);
+  cursor: pointer;
+  list-style: none;
+}
+
+.icon-btn::-webkit-details-marker {
+  display: none;
+}
+
+.icon-btn:hover {
+  background: color-mix(in srgb, var(--on-surface) var(--hover), transparent);
+  color: var(--on-surface);
+}
+
+.icon-btn .icon {
+  width: 20px;
+  height: 20px;
+}
+
+.appbar .icon-btn {
+  width: 36px;
+  height: 36px;
+}
+

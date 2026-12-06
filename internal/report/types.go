@@ -4,13 +4,10 @@
 package report
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
-	"strings"
-
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/yuriy-kovalchuk/yk-update-checker/internal/errkind"
+	"github.com/yuriy-kovalchuk/yk-update-checker/internal/extractor"
 	"github.com/yuriy-kovalchuk/yk-update-checker/internal/scan"
 )
 
@@ -57,6 +54,9 @@ type RepoStatus struct {
 	LastSuccessTime *metav1.Time `json:"last_success_time,omitempty"`
 	Error           *ErrorInfo   `json:"error,omitempty"`
 	Counts          Counts       `json:"counts"`
+	// Skipped lists references the scan saw but no registry can answer (file://, @alias, templated, build-arg bases), bounded by scan.MaxSkippedRefs.
+	// +kubebuilder:validation:MaxItems=50
+	Skipped []extractor.SkippedRef `json:"skipped,omitempty"`
 	// History is newest first, capped by the scanner's --history.
 	// +kubebuilder:validation:MaxItems=100
 	History []Run `json:"history,omitempty"`
@@ -108,36 +108,4 @@ type DepStatus struct {
 	scan.Result   `json:",inline"`
 	OutdatedSince *metav1.Time `json:"outdated_since,omitempty"` // first scan that found it behind
 	LatestSeenAt  *metav1.Time `json:"latest_seen_at,omitempty"` // first scan that saw latest_version
-}
-
-// RepoID is a short, stable, label-safe identifier of a repository name.
-func RepoID(repo string) string { return shortHash(repo) }
-
-// RepositoryScanName is the object name of a repository's RepositoryScan.
-func RepositoryScanName(repo string) string { return dnsName(repo, 46) + "-" + shortHash(repo) }
-
-// DependencyName names one reference after its identity (the pinned version and any digest pin included: either makes a new reference), so a rescan updates the same object.
-func DependencyName(r scan.Result) string {
-	id := strings.Join([]string{r.Source, r.Type, r.Path, r.Chart, r.Dependency, r.CurrentVersion, r.PinnedDigest}, "\x00")
-	return dnsName(r.Source, 30) + "-" + dnsName(r.Type, 10) + "-" + shortHash(id)
-}
-
-// dnsName lowercases s into a DNS-1123 fragment; the hash callers append keeps names unique however much this changes.
-func dnsName(s string, maxLen int) string {
-	b := []byte(strings.ToLower(s))
-	for i, c := range b {
-		if (c < 'a' || c > 'z') && (c < '0' || c > '9') {
-			b[i] = '-'
-		}
-	}
-	out := strings.Trim(string(b[:min(len(b), maxLen)]), "-")
-	if out == "" {
-		return "x"
-	}
-	return out
-}
-
-func shortHash(s string) string {
-	sum := sha256.Sum256([]byte(s))
-	return hex.EncodeToString(sum[:8])
 }

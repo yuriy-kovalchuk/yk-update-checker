@@ -100,13 +100,14 @@ func (c *ResultCollector) Collect(ch chan<- prometheus.Metric) {
 		seenDrift  = make(map[string]struct{}, len(results))
 		duplicates int
 		scanned    = make(map[string]int, len(results))
-		seenRef    = make(map[string]struct{}, len(results))
+		seenSkip   = make(map[string]struct{}, len(results))
+		seenFailed = make(map[string]struct{}, len(results))
 	)
 
 	for _, r := range results {
 		scanned[bound(r.Source)+"\xff"+bound(r.Type)]++
 		id := identityValues(r)
-		c.collectIssues(ch, r, id, seenRef)
+		c.collectIssues(ch, r, id, seenSkip, seenFailed)
 
 		if r.DigestChanged {
 			key := strings.Join(id, "\xff")
@@ -140,18 +141,22 @@ func (c *ResultCollector) Collect(ch chan<- prometheus.Metric) {
 	}
 }
 
-// collectIssues exports a reference's failed check and skipped tags, once per label set.
-func (c *ResultCollector) collectIssues(ch chan<- prometheus.Metric, r scan.Result, id []string, seen map[string]struct{}) {
+// collectIssues exports a reference's skipped tags and failed check, deduplicated by each metric's own label set.
+func (c *ResultCollector) collectIssues(ch chan<- prometheus.Metric, r scan.Result, id []string, seenSkip, seenFailed map[string]struct{}) {
 	key := strings.Join(id, "\xff")
-	if _, dup := seen[key]; dup || (r.CheckError == "" && len(r.Skipped) == 0) {
-		return
-	}
-	seen[key] = struct{}{}
-	if r.CheckError != "" {
-		ch <- prometheus.MustNewConstMetric(c.failed, prometheus.GaugeValue, 1, append(id, kindLabel(r.CheckErrorKind))...)
-	}
 	if len(r.Skipped) > 0 {
-		ch <- prometheus.MustNewConstMetric(c.skipped, prometheus.GaugeValue, float64(len(r.Skipped)), id...)
+		if _, dup := seenSkip[key]; !dup {
+			seenSkip[key] = struct{}{}
+			ch <- prometheus.MustNewConstMetric(c.skipped, prometheus.GaugeValue, float64(len(r.Skipped)), id...)
+		}
+	}
+	if r.CheckError != "" {
+		kind := kindLabel(r.CheckErrorKind)
+		fkey := key + "\xff" + kind
+		if _, dup := seenFailed[fkey]; !dup {
+			seenFailed[fkey] = struct{}{}
+			ch <- prometheus.MustNewConstMetric(c.failed, prometheus.GaugeValue, 1, append(id, kind)...)
+		}
 	}
 }
 

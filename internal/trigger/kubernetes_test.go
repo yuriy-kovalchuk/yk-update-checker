@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -11,7 +12,9 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/kubernetes/fake"
+	typedbatchv1 "k8s.io/client-go/kubernetes/typed/batch/v1"
 )
 
 func newTestKubernetes(objs ...runtime.Object) *Kubernetes {
@@ -139,6 +142,87 @@ func TestUnavailableWithoutCronJob(t *testing.T) {
 	if newTestKubernetes().Available() {
 		t.Error("available with no CronJob to create Jobs from")
 	}
+}
+
+// blockingClient serves only BatchV1: the first CronJob Get blocks until released, later ones signal arrival; Fake.Invokes' one lock would serialise every call.
+type blockingClient struct {
+	kubernetes.Interface
+	entered chan struct{} // the first Get has arrived and is blocked
+	release chan struct{} // closing it lets every Get return
+	arrived chan struct{} // buffered: a Get beyond the first has arrived
+
+	mu   sync.Mutex
+	gets int
+}
+
+func (c *blockingClient) BatchV1() typedbatchv1.BatchV1Interface { return blockingBatch{c: c} }
+
+type blockingBatch struct {
+	typedbatchv1.BatchV1Interface
+	c *blockingClient
+}
+
+func (b blockingBatch) CronJobs(string) typedbatchv1.CronJobInterface {
+	return blockingCronJobs{c: b.c}
+}
+func (b blockingBatch) Jobs(string) typedbatchv1.JobInterface { return blockingJobs{c: b.c} }
+
+type blockingCronJobs struct {
+	typedbatchv1.CronJobInterface
+	c *blockingClient
+}
+
+func (j blockingCronJobs) Get(ctx context.Context, _ string, _ metav1.GetOptions) (*batchv1.CronJob, error) {
+	j.c.mu.Lock()
+	j.c.gets++
+	first := j.c.gets == 1
+	j.c.mu.Unlock()
+	if first {
+		j.c.entered <- struct{}{}
+	} else {
+		select {
+		case j.c.arrived <- struct{}{}:
+		default:
+		}
+	}
+	if !first {
+		return testCronJob(), nil
+	}
+	select {
+	case <-j.c.release:
+		return testCronJob(), nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+type blockingJobs struct {
+	typedbatchv1.JobInterface
+	c *blockingClient
+}
+
+func (j blockingJobs) List(context.Context, metav1.ListOptions) (*batchv1.JobList, error) {
+	return &batchv1.JobList{}, nil
+}
+
+// TestRunningDoesNotHoldTheLockWhileFetching: a slow API server must not block a concurrent Trigger — the mutex guards only the cached answer.
+func TestRunningDoesNotHoldTheLockWhileFetching(t *testing.T) {
+	c := &blockingClient{entered: make(chan struct{}), release: make(chan struct{}), arrived: make(chan struct{}, 1)}
+	kt := &Kubernetes{client: c, namespace: "ns", cronJob: "scanner", available: true}
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() { defer wg.Done(); kt.Running(context.Background()) }()
+	<-c.entered
+	go func() { defer wg.Done(); kt.Running(context.Background()) }()
+	select {
+	case <-c.arrived:
+	case <-time.After(2 * time.Second):
+		close(c.release)
+		wg.Wait()
+		t.Fatal("the second Running never reached the API: the mutex is held across the fetch")
+	}
+	close(c.release)
+	wg.Wait()
 }
 
 // TestRunningIsCached (B10): dashboard polls must not each cost a Get and a List against the API server.

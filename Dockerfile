@@ -20,8 +20,8 @@ RUN --mount=type=cache,target=/root/.cache/go-build \
     -o /update-checker ./cmd/update-checker
 
 # Runtime pinned by digest: this image's git reads every credential (refresh: docker buildx imagetools inspect alpine/git:<tag>).
-FROM alpine/git:v2.54.0@sha256:6a1fdb962814ca11508ca8d1bab94375b5b7ac4e4a9a40981c29fc32c02f095d
-# The base froze its packages at its own build date (git 2.54.0-r0 still carries CVE-2026-105437); apk resolves them at ours instead.
+FROM alpine/git:v2.54.1@sha256:27279f417b0d0f6267fe22468fb12ecc2dd84783e6b44a6642d1c31f61e174b7
+# The base freezes its packages at its own build date; apk upgrade resolves them at ours instead.
 RUN apk upgrade --no-cache
 LABEL org.opencontainers.image.title="yk-update-checker" \
       org.opencontainers.image.description="Scans GitOps repos for outdated Helm chart and FluxCD dependencies" \

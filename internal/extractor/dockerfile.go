@@ -1,7 +1,6 @@
 package extractor
 
 import (
-	"log/slog"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -45,14 +44,15 @@ type buildStage struct {
 	image          string // as written, empty when unresolvable (build arg)
 	alias          string // "AS <alias>", empty when the stage is unnamed
 	aliasOfEarlier bool   // FROM names a stage of this same build
+	skipReason     string // why this stage's base is not a registry reference, empty when it is
 }
 
 // Extract returns one ref per FROM that names a real base image, each labelled "<file>/<stage>" and the last one flagged as the final stage.
-func (Dockerfile) Extract(f *File) (string, []Ref, error) {
+func (Dockerfile) Extract(f *File) (string, []Ref, []SkippedRef, error) {
 	path := f.Path
 	stages := parseFroms(string(f.Content))
 	if len(stages) == 0 {
-		return "", nil, nil
+		return "", nil, nil, nil
 	}
 
 	// The final stage is the last one that ships an image to check: a stage starting FROM an earlier stage of the same build has nothing to compare.
@@ -65,29 +65,36 @@ func (Dockerfile) Extract(f *File) (string, []Ref, error) {
 
 	base := filepath.Base(path)
 	var refs []Ref
+	var skipped []SkippedRef
 	for i, st := range stages {
-		if !checkable(st) {
-			continue
-		}
-		ref, ok := parseImageRef(st.image)
-		if !ok {
-			continue
-		}
 		stage := st.alias
 		if stage == "" {
 			stage = "stage" + strconv.Itoa(i+1)
 		}
-		refs = append(refs, Ref{
-			Chart:          base + "/" + stage,
-			Name:           ref.Name,
-			Protocol:       ProtocolImage,
-			Repository:     ref.Repository,
-			CurrentVersion: ref.Tag,
-			Digest:         ref.Digest,
-			FinalStage:     i == final,
-		})
+		label := base + "/" + stage
+		switch {
+		case st.skipReason != "":
+			skipped = append(skipped, SkippedRef{Name: label, Reason: st.skipReason})
+		case !checkable(st):
+			// scratch and earlier-stage bases are not registry references by design
+		default:
+			ref, ok := parseImageRef(st.image)
+			if !ok {
+				skipped = append(skipped, SkippedRef{Name: label, Reason: refSkipReason(st.image)})
+				break
+			}
+			refs = append(refs, Ref{
+				Chart:          label,
+				Name:           ref.Name,
+				Protocol:       ProtocolImage,
+				Repository:     ref.Repository,
+				CurrentVersion: ref.Tag,
+				Digest:         ref.Digest,
+				FinalStage:     i == final,
+			})
+		}
 	}
-	return "", refs, nil
+	return "", refs, skipped, nil
 }
 
 // checkable reports whether a stage's base image is something a registry can answer questions about.
@@ -128,8 +135,8 @@ func parseFroms(content string) []buildStage {
 			aliasOf[strings.ToLower(alias)] = true
 		}
 		if strings.Contains(image, "$") {
-			// Build arg or variable: the pin is not a registry reference.
-			slog.Debug("skipping build-arg base image", "image", image)
+			// Build arg or variable: the pin is not a registry reference, and the skip is reported, not just logged.
+			st.skipReason = "base image is a build argument"
 			st.image = ""
 		}
 		stages = append(stages, st)

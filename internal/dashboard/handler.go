@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/yuriy-kovalchuk/yk-update-checker/internal/errkind"
+	"github.com/yuriy-kovalchuk/yk-update-checker/internal/extractor"
 	"github.com/yuriy-kovalchuk/yk-update-checker/internal/middleware"
 	"github.com/yuriy-kovalchuk/yk-update-checker/internal/report"
 	"github.com/yuriy-kovalchuk/yk-update-checker/internal/trigger"
@@ -81,16 +82,24 @@ type FailedRepo struct {
 	Message string       `json:"message"`
 }
 
+// RepoSkipped is a repository's recorded skips: references the scan saw but no registry can answer for.
+type RepoSkipped struct {
+	Repo    string                 `json:"repo"`
+	Skipped []extractor.SkippedRef `json:"skipped"`
+}
+
 // Status is what the UI polls.
 type Status struct {
-	Scanning         bool         `json:"scanning"`
-	TriggerAvailable bool         `json:"trigger_available"`
-	LastScanAt       *time.Time   `json:"last_scan_at,omitempty"`
-	ResultCount      int          `json:"result_count"`
-	LastError        string       `json:"last_error,omitempty"`
-	LastErrorKind    errkind.Kind `json:"last_error_kind,omitempty"`
-	RepoErrors       []FailedRepo `json:"repo_errors,omitempty"`
-	Version          string       `json:"version"`
+	Scanning         bool          `json:"scanning"`
+	TriggerAvailable bool          `json:"trigger_available"`
+	LastScanAt       *time.Time    `json:"last_scan_at,omitempty"`
+	LastSuccessAt    *time.Time    `json:"last_success_at,omitempty"`
+	ResultCount      int           `json:"result_count"`
+	LastError        string        `json:"last_error,omitempty"`
+	LastErrorKind    errkind.Kind  `json:"last_error_kind,omitempty"`
+	RepoErrors       []FailedRepo  `json:"repo_errors,omitempty"`
+	RepoSkipped      []RepoSkipped `json:"repo_skipped,omitempty"`
+	Version          string        `json:"version"`
 }
 
 func (h *Handler) status(w http.ResponseWriter, r *http.Request) {
@@ -106,12 +115,19 @@ func (h *Handler) status(w http.ResponseWriter, r *http.Request) {
 		if t := rs.Status.LastScanTime.Time; st.LastScanAt == nil || t.After(*st.LastScanAt) {
 			st.LastScanAt = &t
 		}
+		// last_success_at is the latest successful run, matching update_checker_last_scan_time.
+		if t := rs.Status.LastSuccessTime; t != nil && (st.LastSuccessAt == nil || t.After(*st.LastSuccessAt)) {
+			st.LastSuccessAt = &t.Time
+		}
 		if e := rs.Status.Error; e != nil {
 			st.RepoErrors = append(st.RepoErrors, FailedRepo{Repo: rs.Status.Repo, Kind: e.Kind, Message: e.Message})
 			msgs = append(msgs, "repo "+rs.Status.Repo+": "+e.Message)
 			if st.LastErrorKind == "" {
 				st.LastErrorKind = e.Kind
 			}
+		}
+		if len(rs.Status.Skipped) > 0 {
+			st.RepoSkipped = append(st.RepoSkipped, RepoSkipped{Repo: rs.Status.Repo, Skipped: rs.Status.Skipped})
 		}
 	}
 	st.LastError = strings.Join(msgs, "\n")

@@ -1,0 +1,375 @@
+/* --------------------------------------------------------- top app bar -- */
+
+.appbar {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  gap: calc(var(--sp) * 1.5);
+  height: var(--bar);
+  padding: 0 calc(var(--sp) * 1.5) 0 calc(var(--sp) * 1);
+  background: var(--surface-container);
+  border-bottom: 1px solid var(--card-edge);
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-left: calc(var(--sp) * 1.5);
+  color: var(--on-surface);
+  font-size: 18px;
+  line-height: 24px;
+  white-space: nowrap;
+}
+
+/* The mark: the update's own glyph, on a tonal square like the console's. */
+.brand-mark {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  border-radius: var(--r-sm);
+  background: var(--primary-container);
+}
+
+.brand-mark svg {
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  fill: none;
+}
+
+.brand-mark .mark-arrow,
+.brand-mark .mark-check {
+  stroke: var(--on-primary-container);
+}
+
+/* The build's version: a quiet tag beside the name, mono like every version. */
+.chip.version {
+  height: 20px;
+  padding: 0 8px;
+  border: 1px solid var(--outline-variant);
+  border-radius: var(--r-full);
+  color: var(--on-surface-variant);
+  font: 400 11px/1.4 var(--mono);
+}
+
+/* The scanner's state: idle, scanning, or the last scan failed. */
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 28px;
+  padding: 0 12px;
+  border-radius: var(--r-full);
+  background: var(--surface-highest);
+  color: var(--on-surface-variant);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.pill-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--on-surface-variant);
+}
+
+.pill-ok {
+  background: var(--success-container);
+  color: var(--on-success-container);
+}
+
+.pill-ok .pill-dot {
+  background: var(--success);
+}
+
+.pill-down {
+  background: var(--error-container);
+  color: var(--on-error-container);
+}
+
+.pill-down .pill-dot {
+  background: var(--error);
+}
+
+.pill .icon {
+  width: 14px;
+  height: 14px;
+  color: var(--primary);
+}
+
+/* A spinning refresh replaces the dot while a scan runs, so the pill still reads at a glance. */
+.pill.is-scanning .icon {
+  animation: spin 1.4s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* --------------------------------------------------------------- menu -- */
+
+/* A disclosure widget, not a script: the theme choice and the drawer's width
+   are the person's own, kept in this browser. */
+.menu {
+  position: relative;
+  display: inline-block;
+}
+
+.menu > summary {
+  list-style: none;
+}
+
+.menu > summary::-webkit-details-marker {
+  display: none;
+}
+
+.menu-panel {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 4px);
+  z-index: 30;
+  min-width: 200px;
+  padding: 6px 0;
+  background: var(--surface-high);
+  border-radius: var(--r-sm);
+  box-shadow: var(--shadow);
+  text-align: left;
+}
+
+.menu-label {
+  padding: 6px 14px 4px;
+  color: var(--on-surface-variant);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: .5px;
+  text-transform: uppercase;
+}
+
+.menu-sep {
+  height: 1px;
+  margin: 6px 0;
+  background: var(--outline-variant);
+}
+
+.menu-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  height: 36px;
+  padding: 0 14px;
+  border: 0;
+  background: none;
+  color: var(--on-surface);
+  font: 400 13px/18px var(--font);
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.menu-item .icon {
+  width: 18px;
+  height: 18px;
+  color: var(--on-surface-variant);
+}
+
+.menu-item:hover {
+  background: color-mix(in srgb, var(--on-surface) var(--hover), transparent);
+  text-decoration: none;
+}
+
+/* A menu item that is a choice: the chosen one carries a check at its end. */
+.menu-item[aria-checked]::after {
+  content: "";
+  width: 18px;
+  height: 18px;
+  margin-left: auto;
+  background: var(--primary);
+  -webkit-mask: url("/assets/icons/check.svg") center / contain no-repeat;
+  mask: url("/assets/icons/check.svg") center / contain no-repeat;
+  visibility: hidden;
+}
+
+.menu-item[aria-checked="true"]::after {
+  visibility: visible;
+}
+
+/* ------------------------------------------------------ navigation drawer -- */
+
+.shell {
+  display: flex;
+  align-items: flex-start;
+}
+
+/* A standing navigation drawer: icon and label, and the chosen destination is
+   a pill in the secondary container, as Material draws it. Collapsed, it is a
+   rail of icons, and the label is the link's title. */
+.rail {
+  position: sticky;
+  top: var(--bar);
+  width: var(--drawer);
+  flex: none;
+  height: calc(100vh - var(--bar));
+  overflow-y: auto;
+  padding: 8px;
+  background: var(--surface-low);
+  border-right: 1px solid var(--card-edge);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  transition: width .15s ease;
+}
+
+.rail .rail-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 36px;
+  padding: 0 16px 0 12px;
+  border: 0;
+  border-radius: var(--r-full);
+  background: none;
+  color: var(--on-surface-variant);
+  font: 500 13px/18px var(--font);
+  letter-spacing: .1px;
+  white-space: nowrap;
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.rail .rail-item:hover {
+  background: color-mix(in srgb, var(--on-surface) var(--hover), transparent);
+  color: var(--on-surface);
+  text-decoration: none;
+}
+
+.rail .rail-item[aria-pressed="true"],
+.rail .rail-item[aria-current="page"] {
+  background: var(--secondary-container);
+  color: var(--on-secondary-container);
+}
+
+.rail .rail-item .count {
+  margin-left: auto;
+  padding-left: 8px;
+  font: 400 12px/1.4 var(--mono);
+  color: var(--on-surface-variant);
+}
+
+.rail .rail-item .count:empty {
+  display: none;
+}
+
+/* A repository whose latest scan failed: an error dot between the name and the count. */
+.rail .rail-item .fail-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  margin-left: auto;
+  border-radius: 50%;
+  background: var(--error);
+}
+
+/* The kind links join the rail's own flex, so the drawer is one list of items. */
+.rail-kinds {
+  display: contents;
+}
+
+/* A category heading. */
+.rail .group {
+  margin-top: 6px;
+  padding: 12px 12px 6px;
+  border-top: 1px solid var(--outline-variant);
+  color: var(--on-surface-variant);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: .5px;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.rail .group:first-child {
+  border-top: 0;
+  padding-top: 6px;
+}
+
+:root[data-rail="mini"] .rail {
+  width: var(--drawer-mini);
+}
+
+:root[data-rail="mini"] .rail .rail-item {
+  justify-content: center;
+  padding: 0;
+}
+
+/* The label stays in the accessibility tree; it is only not drawn. */
+:root[data-rail="mini"] .rail .rail-item > span:not(.icon) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+:root[data-rail="mini"] .rail .group {
+  display: none;
+}
+
+:root[data-rail="mini"] .rail .group + .rail-item {
+  margin-top: 8px;
+}
+
+/* The content column. It fills what the drawer leaves, up to a width past
+   which a grid of cards stops reading as one page. */
+.shell main {
+  flex: 1;
+  min-width: 0;
+  max-width: var(--content);
+  padding: calc(var(--sp) * 2) calc(var(--sp) * 3) calc(var(--sp) * 5);
+}
+
+.pagehead {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: calc(var(--sp) * 2);
+  margin-bottom: calc(var(--sp) * 2);
+}
+
+.pagehead .sub {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  max-width: 80ch;
+  margin: 2px 0 0;
+  color: var(--on-surface-variant);
+  font-size: 13px;
+}
+
+.pagehead .sub .icon {
+  width: 16px;
+  height: 16px;
+}
+
+.pagehead .sub .meta-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.pagehead .sub b {
+  font-weight: 500;
+  color: var(--on-surface);
+}
+

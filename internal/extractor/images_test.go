@@ -50,9 +50,47 @@ spec:
       image: busybox:1.37.0
 `
 
+// TestImagesRecordsSkipsTemplated: a templated image string is recorded as a skip, not dropped silently.
+func TestImagesRecordsSkipsTemplated(t *testing.T) {
+	content := `apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+spec:
+  template:
+    spec:
+      containers:
+        - name: app
+          image: "{{ .Values.image }}"
+        - name: sidecar
+          image: ${TAG}
+        - name: proxy
+          image: nginx:1.27
+`
+	_, refs, skipped, err := NewImages().Extract(NewFile("deploy.yaml", []byte(content)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(refs) != 1 || refs[0].Name != "nginx" {
+		t.Errorf("refs = %+v, want only nginx", refs)
+	}
+	want := []SkippedRef{
+		{Name: "{{ .Values.image }}", Reason: "templated reference"},
+		{Name: "${TAG}", Reason: "templated reference"},
+	}
+	if len(skipped) != len(want) {
+		t.Fatalf("skipped = %+v, want %+v", skipped, want)
+	}
+	for i, w := range want {
+		if skipped[i] != w {
+			t.Errorf("skipped[%d] = %+v, want %+v", i, skipped[i], w)
+		}
+	}
+}
+
 func TestExtractImagesAcrossKinds(t *testing.T) {
 	images := NewImages()
-	_, refs, err := images.Extract(NewFile("app.yaml", []byte(workloadManifests)))
+	_, refs, _, err := images.Extract(NewFile("app.yaml", []byte(workloadManifests)))
 	if err != nil {
 		t.Fatalf("Extract: %v", err)
 	}
@@ -102,7 +140,7 @@ spec:
       image: ghcr.io/cloudnative-pg/cloudnative-pg:1.27.0
 `
 	images := NewImages()
-	_, refs, err := images.Extract(NewFile("hr.yaml", []byte(content)))
+	_, refs, _, err := images.Extract(NewFile("hr.yaml", []byte(content)))
 	if err != nil {
 		t.Fatalf("Extract: %v", err)
 	}
@@ -151,7 +189,7 @@ spec:
 func TestExtractImagesSkipsCRDSchemaButKeepsCustomKinds(t *testing.T) {
 	images := NewImages()
 
-	_, refs, err := images.Extract(NewFile("crd.yaml", []byte(crdWithImageProperties)))
+	_, refs, _, err := images.Extract(NewFile("crd.yaml", []byte(crdWithImageProperties)))
 	if err != nil {
 		t.Fatalf("Extract(crd): %v", err)
 	}
@@ -159,7 +197,7 @@ func TestExtractImagesSkipsCRDSchemaButKeepsCustomKinds(t *testing.T) {
 		t.Fatalf("CRD refs = %v, want none", refNames(refs))
 	}
 
-	_, refs, err = images.Extract(NewFile("kafka.yaml", []byte(strimziPodLike)))
+	_, refs, _, err = images.Extract(NewFile("kafka.yaml", []byte(strimziPodLike)))
 	if err != nil {
 		t.Fatalf("Extract(kafka): %v", err)
 	}
@@ -184,7 +222,7 @@ spec:
           image: valkey/valkey:9
 `
 	images := NewImages()
-	_, refs, err := images.Extract(NewFile("sts.yaml", []byte(content)))
+	_, refs, _, err := images.Extract(NewFile("sts.yaml", []byte(content)))
 	if err != nil {
 		t.Fatalf("Extract: %v", err)
 	}
@@ -196,7 +234,7 @@ spec:
 func TestExtractImagesIgnoresMalformedDocument(t *testing.T) {
 	content := "kind: Deployment\nspec: [broken\n---\n" + strimziPodLike
 	images := NewImages()
-	_, refs, err := images.Extract(NewFile("mixed.yaml", []byte(content)))
+	_, refs, _, err := images.Extract(NewFile("mixed.yaml", []byte(content)))
 	if err != nil {
 		t.Fatalf("Extract: %v", err)
 	}
@@ -269,7 +307,7 @@ spec:
         - name: d
           image: alpine:3.21
 `
-	_, refs, err := NewImages().Extract(NewFile("app.yaml", []byte(manifest)))
+	_, refs, _, err := NewImages().Extract(NewFile("app.yaml", []byte(manifest)))
 	if err != nil {
 		t.Fatal(err)
 	}

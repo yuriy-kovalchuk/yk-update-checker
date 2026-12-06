@@ -52,7 +52,7 @@ ENTRYPOINT ["/app"]
 `
 
 func TestDockerfileExtractMultiStage(t *testing.T) {
-	_, refs, err := NewDockerfile().Extract(NewFile("app/Dockerfile", []byte(multiStage)))
+	_, refs, _, err := NewDockerfile().Extract(NewFile("app/Dockerfile", []byte(multiStage)))
 	if err != nil {
 		t.Fatalf("Extract: %v", err)
 	}
@@ -164,7 +164,7 @@ func TestDockerfileExtractRefs(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			chartName, refs, err := NewDockerfile().Extract(NewFile("build/Dockerfile", []byte(tc.content)))
+			chartName, refs, _, err := NewDockerfile().Extract(NewFile("build/Dockerfile", []byte(tc.content)))
 			if err != nil {
 				t.Fatalf("Extract: %v", err)
 			}
@@ -183,6 +183,31 @@ func TestDockerfileExtractRefs(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestDockerfileReportsSkippedBases: build-arg and templated FROM lines are recorded as skips, so a base the checker declined never reads as an absent one.
+func TestDockerfileReportsSkippedBases(t *testing.T) {
+	content := "ARG BASE\nFROM ${BASE} AS builder\nFROM {{ .Base }}\nFROM $BASE:3.20\nFROM alpine:3.20\n"
+	_, refs, skipped, err := NewDockerfile().Extract(NewFile("build/Dockerfile", []byte(content)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(refs) != 1 || refs[0].Name != "alpine" || refs[0].Chart != "Dockerfile/stage4" || !refs[0].FinalStage {
+		t.Errorf("refs = %+v, want only the alpine stage as final", refs)
+	}
+	want := []SkippedRef{
+		{Name: "Dockerfile/builder", Reason: "base image is a build argument"},
+		{Name: "Dockerfile/stage2", Reason: "templated reference"},
+		{Name: "Dockerfile/stage3", Reason: "base image is a build argument"},
+	}
+	if len(skipped) != len(want) {
+		t.Fatalf("skipped = %+v, want %+v", skipped, want)
+	}
+	for i, w := range want {
+		if skipped[i] != w {
+			t.Errorf("skipped[%d] = %+v, want %+v", i, skipped[i], w)
+		}
 	}
 }
 

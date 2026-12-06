@@ -80,6 +80,17 @@ func TestRunAllReposFailReturnsError(t *testing.T) {
 	}
 }
 
+// TestRunWithNoReposSucceeds: zero repositories is a scan that did nothing, not "all repos failed".
+func TestRunWithNoReposSucceeds(t *testing.T) {
+	results, repoErrs, err := newTestRunner(nil).Run(context.Background())
+	if err != nil {
+		t.Fatalf("Run with no repos: %v", err)
+	}
+	if results != nil || repoErrs != nil {
+		t.Errorf("results=%v repoErrs=%v, want nil", results, repoErrs)
+	}
+}
+
 // TestRunRepoURLNotParsedAsGitOption pins the "--" terminator: a URL that looks like a git option must reach git as a repository location, not as an option.
 func TestRunLogsRedactedRepoURL(t *testing.T) {
 	// Built by hand because config.Load rejects a credentialed URL: the one line a scan logs must not carry the login.
@@ -264,7 +275,7 @@ func TestOnRepoReportsEveryRepository(t *testing.T) {
 		},
 		NewExtractors:  func() []extractor.Extractor { return nil },
 		ParallelChecks: 2,
-		OnRepo: func(repo string, _ []Result, err error) error {
+		OnRepo: func(repo string, _ []Result, _ []extractor.SkippedRef, err error) error {
 			mu.Lock()
 			kinds[repo] = errkind.Of(err)
 			mu.Unlock()
@@ -276,6 +287,38 @@ func TestOnRepoReportsEveryRepository(t *testing.T) {
 	}
 	if kinds["one"] != errkind.NotFound || kinds["two"] != errkind.Unreachable {
 		t.Errorf("OnRepo saw %v, want one=not_found two=unreachable", kinds)
+	}
+}
+
+// TestOnRepoReceivesSkippedRefs: a repo whose Chart.yaml holds a file:// dependency reports it as a recorded skip, not as an absent reference.
+func TestOnRepoReceivesSkippedRefs(t *testing.T) {
+	dir := initGitRepo(t, map[string]string{"Chart.yaml": `name: umbrella
+dependencies:
+  - name: common
+    version: 1.0.0
+    repository: file://../common
+`})
+	var mu sync.Mutex
+	var skipped []extractor.SkippedRef
+	r := NewRunner(RunnerOptions{
+		Repos: []config.Repo{{Name: "local", URL: dir}},
+		NewExtractors: func() []extractor.Extractor {
+			return []extractor.Extractor{extractor.NewHelmChart(), extractor.NewFluxCD(), extractor.NewImages()}
+		},
+		ParallelChecks: 2,
+		OnRepo: func(_ string, _ []Result, got []extractor.SkippedRef, _ error) error {
+			mu.Lock()
+			skipped = got
+			mu.Unlock()
+			return nil
+		},
+	})
+	if _, _, err := r.Run(context.Background()); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	want := []extractor.SkippedRef{{Name: "common", Reason: "local or aliased repository, not a registry", Count: 1}}
+	if len(skipped) != 1 || skipped[0] != want[0] {
+		t.Errorf("OnRepo skipped = %+v, want %+v", skipped, want)
 	}
 }
 
@@ -411,7 +454,7 @@ func TestOnRepoErrorFailsTheRepository(t *testing.T) {
 	r := NewRunner(RunnerOptions{
 		Repos:         []config.Repo{{Name: "r", URL: dir}},
 		NewExtractors: func() []extractor.Extractor { return []extractor.Extractor{extractor.NewHelmChart()} },
-		OnRepo:        func(string, []Result, error) error { return errors.New("report write refused") },
+		OnRepo:        func(string, []Result, []extractor.SkippedRef, error) error { return errors.New("report write refused") },
 	})
 	_, _, err := r.Run(context.Background())
 	if err == nil || !strings.Contains(err.Error(), "report write refused") {
@@ -427,7 +470,7 @@ func TestCancelledRunReportsNothing(t *testing.T) {
 	r := NewRunner(RunnerOptions{
 		Repos:         []config.Repo{{Name: "r", URL: filepath.Join(t.TempDir(), "missing")}},
 		NewExtractors: func() []extractor.Extractor { return nil },
-		OnRepo:        func(string, []Result, error) error { called = true; return nil },
+		OnRepo:        func(string, []Result, []extractor.SkippedRef, error) error { called = true; return nil },
 	})
 	if _, _, err := r.Run(ctx); err == nil {
 		t.Fatal("Run succeeded on a cancelled context")
@@ -442,7 +485,7 @@ func TestOnRepoErrorFailsTheRepositoryWhenScanFailedToo(t *testing.T) {
 	r := NewRunner(RunnerOptions{
 		Repos:         []config.Repo{{Name: "r", URL: "https://host.invalid/x.git"}},
 		NewExtractors: func() []extractor.Extractor { return nil },
-		OnRepo:        func(string, []Result, error) error { return errors.New("report write refused") },
+		OnRepo:        func(string, []Result, []extractor.SkippedRef, error) error { return errors.New("report write refused") },
 	})
 	_, repoErrs, err := r.Run(context.Background())
 	if err == nil || !strings.Contains(err.Error(), "report write refused") {

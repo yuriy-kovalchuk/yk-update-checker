@@ -1,0 +1,207 @@
+/* --------------------------------------------------------------- narrow -- */
+
+/* Below the drawer's width the console's rule applies: the drawer becomes a
+   row of links under the app bar, and the column gives up its wide margins.
+   The Notes column repeats the version and state, so it goes until a phone. */
+@media (max-width: 900px) {
+  .shell {
+    display: block;
+  }
+
+  .rail,
+  :root[data-rail="mini"] .rail {
+    position: static;
+    width: auto;
+    height: auto;
+    flex-direction: row;
+    overflow-x: auto;
+    padding: 6px 10px;
+    border-right: 0;
+    border-bottom: 1px solid var(--card-edge);
+  }
+
+  .rail .group {
+    display: none;
+  }
+
+  .rail .rail-item,
+  :root[data-rail="mini"] .rail .rail-item {
+    height: 34px;
+    padding: 0 14px 0 10px;
+    flex: none;
+  }
+
+  :root[data-rail="mini"] .rail .rail-item > span:not(.icon) {
+    position: static;
+    width: auto;
+    height: auto;
+    clip-path: none;
+  }
+
+  [data-rail-toggle] {
+    display: none;
+  }
+
+  .shell main {
+    padding: calc(var(--sp) * 2) calc(var(--sp) * 1.5) calc(var(--sp) * 4);
+  }
+
+  .col-notes {
+    display: none;
+  }
+
+  .search {
+    flex-basis: 100%;
+    max-width: none;
+  }
+}
+
+/* On a phone the title and Scan now share a row, the scope line goes under
+   them, and five columns never fit: each dependency becomes a small stack
+   instead. */
+@media (max-width: 600px) {
+  .appbar {
+    padding: 8px 8px 8px 12px;
+  }
+
+  .brand {
+    gap: 8px;
+    margin-left: 0;
+    min-width: 0;
+    font-size: 16px;
+  }
+
+  .chip.version {
+    display: none;
+  }
+
+  .pagehead {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 4px 12px;
+    margin-bottom: 16px;
+  }
+
+  .pagehead h1 {
+    grid-column: 1;
+    grid-row: 1;
+    font-size: 20px;
+  }
+
+  .pagehead .sub {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    margin-top: 0;
+  }
+
+  .pagehead .btn {
+    grid-column: 2;
+    grid-row: 1;
+  }
+
+  .pagehead .spacer {
+    display: none;
+  }
+
+  .detail {
+    grid-template-columns: 1fr;
+  }
+
+  .table-wrap {
+    overflow: visible;
+  }
+
+  .table,
+  .table tbody {
+    display: block;
+    width: 100%;
+  }
+
+  .table thead {
+    display: none;
+  }
+
+  .table tr.grp-row {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-areas:
+      "status notes caret"
+      "ref ref ref"
+      "version version version";
+    gap: 3px 8px;
+    padding: 12px;
+    border-bottom: 1px solid var(--outline-variant);
+  }
+
+  .table tbody tr.grp-row:last-child {
+    border-bottom: 0;
+  }
+
+  .table tr.grp-row > td {
+    padding: 0;
+    border-bottom: 0;
+  }
+
+  .table td.col-status {
+    grid-area: status;
+  }
+
+  .table td.col-caret {
+    grid-area: caret;
+  }
+
+  .table tr.grp-row > td:nth-child(2) {
+    grid-area: ref;
+  }
+
+  .table tr.grp-row > td:nth-child(3) {
+    grid-area: version;
+  }
+
+  .col-notes {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    grid-area: notes;
+  }
+
+  .col-notes .badge {
+    margin: 0 0 0 4px;
+  }
+
+  .col-notes .muted {
+    display: none;
+  }
+
+  .table tr.detail-row,
+  .table tr.detail-row > td {
+    display: block;
+  }
+
+  /* Touch targets, and no keyboard hints on a device with no keyboard. */
+  .btn {
+    min-height: 40px;
+  }
+
+  .btn kbd {
+    display: none;
+  }
+
+  .toasts {
+    right: 8px;
+    left: 8px;
+    bottom: 8px;
+  }
+
+  .toast {
+    max-width: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation-duration: .01ms !important;
+    transition-duration: .01ms !important;
+  }
+}

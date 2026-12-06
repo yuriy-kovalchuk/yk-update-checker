@@ -32,7 +32,7 @@ const KIND_HELP = {
 // A result's state, most urgent first: it drives the row order and the colours.
 const STATES = ['error', 'major', 'drift', 'skipped', 'minor', 'patch', 'update', 'ok'];
 const STATE_LABEL = {
-  error: 'failed', major: 'major', drift: 'drift', skipped: 'skipped',
+  error: 'failed', major: 'major', drift: 'drift', skipped: 'rejected',
   minor: 'minor', patch: 'patch', update: 'update', ok: 'current',
 };
 const TILES = {
@@ -43,6 +43,15 @@ const TILES = {
   drift: (r) => r.digest_changed,
   current: (r) => stateOf(r) === 'ok',
 };
+// One chip per TILES filter: the predicate lives in TILES, the label and glyph here.
+const CHIPS = [
+  { key: 'updates', cls: 'is-update', label: 'Updates', icon: 'update', title: 'checks with a newer version' },
+  { key: 'major', cls: 'is-major', label: 'Major', icon: 'arrow_upward', title: 'major version updates' },
+  { key: 'errors', cls: 'is-error', label: 'Errors', icon: 'error', title: 'lookups that failed' },
+  { key: 'drift', cls: 'is-drift', label: 'Drift', icon: 'compare_arrows', title: 'digest moved since the previous scan' },
+  { key: 'skipped', cls: 'is-skipped', label: 'Rejected', icon: 'block', title: 'stray tags rejected by verification' },
+  { key: 'current', cls: 'is-ok', label: 'Current', icon: 'done_all', title: 'nothing to do' },
+];
 // Failure kinds (internal/errkind): a short label and what to check; unknown kinds read as "other".
 const ERROR_KINDS = {
   auth: ['auth failed', 'the registry or git host refused the request — check the credential (token / Secret), or whether the repo or image is private'],
@@ -79,6 +88,8 @@ const plural = (n, word, many) => `${n} ${n === 1 ? word : many || `${word}s`}`;
 
 async function init() {
   renderKinds();
+  renderChips();
+  applyHash();
   // The collapsed rail shows icons only, so each link carries its label as a tooltip.
   for (const link of document.querySelectorAll('.rail .rail-item')) {
     const label = link.querySelector('span:not(.icon):not(.count)');
@@ -86,7 +97,6 @@ async function init() {
   }
   $('scan-btn').addEventListener('click', () => triggerScan());
   $('q').addEventListener('input', (e) => { filters.q = e.target.value.trim().toLowerCase(); render(); });
-  $('f-repo').addEventListener('change', (e) => { filters.repo = e.target.value; e.target.toggleAttribute('data-default', e.target.value === ''); render(); });
   $('f-scope').addEventListener('change', (e) => { filters.scope = e.target.value; e.target.toggleAttribute('data-default', e.target.value === ''); render(); });
   for (const link of document.querySelectorAll('.rail-item[data-view]')) {
     link.addEventListener('click', () => { prefs.view = link.dataset.view; savePrefs(); render(); });
@@ -104,7 +114,14 @@ async function init() {
   tables.addEventListener('click', onTablesClick);
   // <details> fires toggle on the element itself, so catch it in the capture phase.
   tables.addEventListener('toggle', (e) => onCurrentToggled(e.target), true);
-  window.addEventListener('hashchange', render);
+  // The repository links are redrawn with every render, so they are caught by delegation.
+  $('repo-links').addEventListener('click', (e) => {
+    const link = e.target.closest('[data-repo]');
+    if (!link) return;
+    filters.repo = filters.repo === link.dataset.repo ? '' : link.dataset.repo;
+    render();
+  });
+  window.addEventListener('hashchange', () => { applyHash(); render(); });
 
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && openKey()) { setOpen(''); return; }
@@ -143,6 +160,35 @@ async function init() {
 function renderKinds() {
   $('kind-links').innerHTML = CATS.map((c) => `<button class="rail-item" type="button" data-cat="${c.id}">`
     + `${logo(c.id, true)}<span>${esc(c.label)}</span><span class="count" id="c-${c.id}"></span></button>`).join('');
+}
+
+// One chip per CHIPS entry, so the filters are spelled in one place.
+function renderChips() {
+  $('stats').innerHTML = CHIPS.map((c) => `<button class="chip ${c.cls}" type="button" data-tile="${c.key}" aria-pressed="false" title="${esc(c.title)}">`
+    + `<span class="icon i-${c.icon} chip-icon"></span><span class="icon i-check chip-check"></span>${esc(c.label)}<span class="count" id="s-${c.key}">0</span></button>`).join('');
+}
+
+// A repository's recorded skips: references the scan saw but no registry can answer for.
+const repoSkipped = (repo) => (status.repo_skipped || []).find((s) => s.repo === repo);
+// The repository's latest scan failure, when there is one.
+const repoError = (repo) => (status.repo_errors || []).find((e) => e.repo === repo);
+const skippedTotal = (entry) => (entry?.skipped || []).reduce((n, s) => n + (s.count || 1), 0);
+// The skip list as tooltip text: one "name — reason (×count)" line per entry.
+const skippedTip = (entry) => (entry?.skipped || []).map((s) => `${s.name} — ${s.reason}${s.count > 1 ? ` (×${s.count})` : ''}`).join('\n');
+
+// One link per repository, counting its available updates; a repo whose latest scan failed carries an error dot, one with recorded skips says so in its tooltip.
+function renderRepoLinks() {
+  const failed = new Set((status.repo_errors || []).map((f) => f.repo));
+  const repos = [...new Set(results.map((r) => r.source).filter(Boolean))].sort();
+  $('repo-group').hidden = repos.length === 0;
+  $('repo-links').innerHTML = repos.map((repo) => {
+    const n = results.filter((r) => r.source === repo && TILES.updates(r)).length;
+    const sk = repoSkipped(repo);
+    return `<button class="rail-item" type="button" data-repo="${esc(repo)}" aria-pressed="${filters.repo === repo}" title="${esc(repo)}${sk ? ` · ${skippedTotal(sk)} skipped` : ''}">`
+      + `<span class="icon i-inventory"></span><span>${esc(repo)}</span>`
+      + (failed.has(repo) ? '<span class="fail-dot" aria-hidden="true"></span>' : '')
+      + (n ? `<span class="count">${n}</span>` : '') + '</button>';
+  }).join('');
 }
 
 // Per-viewer conveniences only; the page works the same without storage.
@@ -186,7 +232,6 @@ async function api(url, method) {
 async function loadResults() {
   try {
     results = (await api('/api/results')) || [];
-    renderRepoFilter();
     render();
   } catch (err) {
     toast('err', `could not load results: ${err.message}`);
@@ -299,16 +344,6 @@ const rankOf = (state) => STATES.indexOf(state);
 const worst = (states) => states.reduce((a, b) => (rankOf(b) < rankOf(a) ? b : a), 'ok');
 
 // The repo filter scopes the whole view, counts included; the kind also scopes the chips, the others narrow only the tables.
-function renderRepoFilter() {
-  const sel = $('f-repo');
-  const repos = [...new Set(results.map((r) => r.source).filter(Boolean))].sort();
-  if (filters.repo && !repos.includes(filters.repo)) filters.repo = '';
-  sel.innerHTML = '<option value="">all repos</option>'
-    + repos.map((s) => `<option value="${esc(s)}">${esc(s)}</option>`).join('');
-  sel.value = filters.repo;
-  sel.toggleAttribute('data-default', sel.value === '');
-}
-
 const scoped = () => (filters.repo ? results.filter((r) => r.source === filters.repo) : results);
 
 function matches(r) {
@@ -379,20 +414,25 @@ function renderCount(rows, groups) {
     + ` · ${plural(groups.length, 'dependency', 'dependencies')}`;
 }
 
-// The scanner's own clock: a stored dependency's timestamp only moves when that reference changes.
+// The scanner's clock: last_scan_at is the latest attempt, last_success_at the latest successful run.
 function renderLastScan() {
   $('last-scan-text').textContent = status.last_scan_at ? relTime(status.last_scan_at) : 'never';
+  $('last-success-text').textContent = status.last_success_at ? relTime(status.last_success_at) : 'never';
 }
 
 // ---------- rendering ----------
 
 function render() {
+  // A repository that no longer has results drops out of the filter, and the URL always says what is on screen.
+  if (filters.repo && !results.some((r) => r.source === filters.repo)) filters.repo = '';
+  syncHash();
   updateStats();
   renderLastScan();
   const rows = results.filter(matches);
   const groups = buildGroups(rows);
   currentGroups = groups.filter((g) => g.state === 'ok');
   updateSidebar();
+  renderRepoLinks();
   renderCount(rows, groups);
 
   if (!groups.length) {
@@ -400,7 +440,15 @@ function render() {
       <p>${results.length ? 'Nothing matches the current filters.' : 'No scan results yet — start a scan.'}</p></div></section>`;
     return;
   }
-  $('tables').innerHTML = prefs.view === 'category' ? renderByCategory(groups) : renderByAttention(groups);
+  if (prefs.view === 'category') {
+    $('tables').innerHTML = renderByCategory(groups);
+    return;
+  }
+  if (prefs.view === 'repo') {
+    $('tables').innerHTML = renderByRepository(rows);
+    return;
+  }
+  $('tables').innerHTML = renderByAttention(groups);
 }
 
 function renderByAttention(groups) {
@@ -439,11 +487,28 @@ function renderByCategory(groups) {
   }).join('');
 }
 
-// mark is an icon name with an "ic:" prefix, or the logo markup itself; updates is the pill beside the title, hidden at 0.
-function card(mark, title, subHTML, body, updates) {
+// One card per repository; a dependency can live in several, so each card regroups its own rows. Recorded skips get a line under the head.
+function renderByRepository(rows) {
+  const repos = [...new Set(rows.map((r) => r.source).filter(Boolean))].sort();
+  return repos.map((repo) => {
+    const gs = buildGroups(rows.filter((r) => r.source === repo));
+    const sk = repoSkipped(repo);
+    const note = sk
+      ? `<div class="repo-skipped" title="${esc(skippedTip(sk))}">${plural(skippedTotal(sk), 'reference')} skipped — no registry can answer</div>`
+      : '';
+    const err = repoError(repo);
+    const dot = err
+      ? `<span class="fail-dot" aria-hidden="true" title="${esc(`${errLabel(err.kind)}${err.message ? ` — ${err.message}` : ''}`)}"></span>`
+      : '';
+    return card('ic:inventory', repo, plural(checksOf(gs), 'check'), note + tableHTML(gs), updatesOf(gs), dot);
+  }).join('');
+}
+
+// mark is an icon name with an "ic:" prefix, or the logo markup itself; updates is the pill beside the title, hidden at 0; headHTML adds markup after the title.
+function card(mark, title, subHTML, body, updates, headHTML) {
   const glyph = mark.startsWith('ic:') ? ic(mark.slice(3)) : mark;
   return `<section class="card flush">
-  <div class="cardhead">${glyph}<h2>${esc(title)}</h2>${updates ? `<span class="count" title="${plural(updates, 'available update')}">${updates}</span>` : ''}<div class="spacer"></div>${subHTML ? `<span class="card-sub">${subHTML}</span>` : ''}</div>
+  <div class="cardhead">${glyph}<h2>${esc(title)}</h2>${headHTML || ''}${updates ? `<span class="count" title="${plural(updates, 'available update')}">${updates}</span>` : ''}<div class="spacer"></div>${subHTML ? `<span class="card-sub">${subHTML}</span>` : ''}</div>
   ${body}
 </section>`;
 }
@@ -476,11 +541,14 @@ function rowHTML(g) {
 </tr>${open ? `<tr class="detail-row is-${g.state}"><td colspan="5">${drawerHTML(g)}</td></tr>` : ''}`;
 }
 
-// What the scope, the drift and a failed lookup add to a row.
+// What the age, the drift and a failed lookup add to a row; the state column already names the scope.
 function badgesHTML(g, users) {
   const badges = [];
-  const scope = g.lines.map((l) => l.lead.scope).find(Boolean);
-  if (scope && scope !== 'unknown') badges.push(badge(scope, `is-${scope}`, 'size of the largest available update'));
+  const since = g.lines.map((l) => l.lead.outdated_since).filter(Boolean).sort()[0];
+  if (since) {
+    const d = daysSince(since);
+    if (d > 0) badges.push(badge(`behind ${d}d`, 'is-update', `outdated since ${day(since)}`, 'schedule'));
+  }
   const skipped = users.reduce((n, r) => Math.max(n, (r.skipped || []).length), 0);
   if (skipped) badges.push(badge(`${skipped} skipped`, 'is-skipped', 'tags that looked newer but were rejected as strays — open for the reasons', 'block'));
   if (users.some((r) => r.digest_changed)) badges.push(badge('digest moved', 'is-drift', 'the tag points at a different image than in the previous scan', 'compare_arrows'));
@@ -613,20 +681,57 @@ function otherNote(r) {
 
 // ---------- interaction ----------
 
-// The open dependency lives in the URL hash so a link opens straight to it.
+// The URL hash carries the whole view state, so a filtered page can be shared or reloaded.
+const VIEWS = ['attention', 'category', 'repo'];
+let openDep = '';
+
+function parseHash() {
+  const out = {};
+  for (const part of location.hash.replace(/^#/, '').split('&')) {
+    const eq = part.indexOf('=');
+    if (eq < 1) continue;
+    try { out[part.slice(0, eq)] = decodeURIComponent(part.slice(eq + 1)); } catch { /* a malformed escape carries no state */ }
+  }
+  return out;
+}
+
+// syncHash writes what is on screen into the URL; replaceState keeps every keystroke out of the history.
+function syncHash() {
+  const parts = [];
+  if (prefs.view !== 'attention') parts.push(`view=${encodeURIComponent(prefs.view)}`);
+  if (filters.cat) parts.push(`cat=${encodeURIComponent(filters.cat)}`);
+  if (filters.repo) parts.push(`repo=${encodeURIComponent(filters.repo)}`);
+  if (filters.scope) parts.push(`scope=${encodeURIComponent(filters.scope)}`);
+  if (filters.tile) parts.push(`tile=${encodeURIComponent(filters.tile)}`);
+  if (filters.q) parts.push(`q=${encodeURIComponent(filters.q)}`);
+  if (openDep) parts.push(`dep=${encodeURIComponent(openDep)}`);
+  history.replaceState(null, '', parts.length ? `#${parts.join('&')}` : location.pathname + location.search);
+}
+
+// applyHash restores the URL state into the page, including the controls render does not draw.
+function applyHash() {
+  const h = parseHash();
+  if (VIEWS.includes(h.view)) prefs.view = h.view;
+  filters.cat = h.cat || '';
+  filters.repo = h.repo || '';
+  filters.scope = h.scope || '';
+  filters.tile = h.tile && TILES[h.tile] ? h.tile : '';
+  filters.q = (h.q || '').toLowerCase();
+  openDep = h.dep || '';
+  $('q').value = filters.q;
+  const scope = $('f-scope');
+  scope.value = filters.scope;
+  scope.toggleAttribute('data-default', !filters.scope);
+}
+
 function openKey() {
-  const m = location.hash.match(/^#dep=(.+)$/);
-  if (!m) return '';
-  try { return decodeURIComponent(m[1]); } catch { return ''; }
+  return openDep;
 }
 
 function setOpen(key) {
-  if (key) {
-    location.hash = `dep=${encodeURIComponent(key)}`;
-  } else {
-    history.replaceState(null, '', location.pathname + location.search);
-    render();
-  }
+  openDep = key;
+  syncHash();
+  render();
 }
 
 async function onTablesClick(e) {
@@ -678,6 +783,12 @@ function relTime(iso) {
   if (s < 3600) return `${Math.round(s / 60)}m ago`;
   if (s < 172800) return `${Math.round(s / 3600)}h ago`;
   return `${Math.round(s / 86400)}d ago`;
+}
+
+// daysSince counts whole days between an ISO timestamp and now.
+function daysSince(iso) {
+  const t = new Date(iso).getTime();
+  return Number.isFinite(t) ? Math.max(0, Math.floor((Date.now() - t) / 86400000)) : 0;
 }
 
 function toast(kind, msg) {

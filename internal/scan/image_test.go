@@ -176,8 +176,7 @@ spec:
 	}
 }
 
-// TestRunImageDigestPinIsRecorded keeps a digest pin visible in the result: the report name
-// hashes it, so a scan that lost it would merge two references into one report.
+// TestRunImageDigestPinIsRecorded keeps a digest pin visible: the report name hashes it, so losing it would merge two references.
 func TestRunImageDigestPinIsRecorded(t *testing.T) {
 	host := startImageRegistry(t)
 

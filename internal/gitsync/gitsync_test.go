@@ -339,6 +339,29 @@ func TestAuthEnvSSHUnreadableKnownHostsFails(t *testing.T) {
 	}
 }
 
+// TestAuthEnvUnreadableCredentialFileFails: an unreadable credential file fails the repo instead of downgrading to an anonymous clone.
+func TestAuthEnvUnreadableCredentialFileFails(t *testing.T) {
+	empty := filepath.Join(t.TempDir(), "empty")
+	if err := os.WriteFile(empty, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range []string{filepath.Join(t.TempDir(), "missing"), empty} {
+		repo := config.Repo{Name: "r", URL: "https://example.invalid/r.git",
+			Auth: config.RepoAuth{Type: "token", TokenFile: file}}
+		_, err := authEnv(repo)
+		if err == nil {
+			t.Fatalf("authEnv succeeded with an unreadable or empty token_file %q", file)
+		}
+		if errkind.Of(err) != errkind.Auth {
+			t.Errorf("kind = %q, want auth", errkind.Of(err))
+		}
+		// Rule 6: neither the path nor the value may reach the error string.
+		if strings.Contains(err.Error(), file) {
+			t.Errorf("err names the credential path: %v", err)
+		}
+	}
+}
+
 func TestGitKind(t *testing.T) {
 	cases := []struct {
 		output string
@@ -382,8 +405,7 @@ func TestSyncErrorsCarryKinds(t *testing.T) {
 	}
 }
 
-// TestSyncDeadlineIsNotDelayedByADescendant: a git killed by its deadline leaves its helper (git-remote-https) holding
-// the output pipe, so the call must stop waiting at its deadline plus the drain, not at the helper's own timeout.
+// TestSyncDeadlineIsNotDelayedByADescendant: a killed git leaves its helper holding the output pipe, so the call must stop at the deadline plus the drain.
 func TestSyncDeadlineIsNotDelayedByADescendant(t *testing.T) {
 	const deadline = time.Second
 	dir := t.TempDir()

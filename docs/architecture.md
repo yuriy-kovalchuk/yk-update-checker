@@ -119,6 +119,9 @@ foreign report alone, and scanning a repository whose report names another relea
 Because writes are changed-only, `Dependency.status.checked_at` is the scan in which that reference
 last *changed*, not the last scan of its repository; "when did the scan run" comes only from
 `RepositoryScan.status.last_scan_time`, which is also what `/api/status` reports as `last_scan_at`.
+`/api/status` reports the latest *successful* run beside it as `last_success_at`, the same instant
+`update_checker_last_scan_time` exports, so the page head can show "last scan" and "last success"
+without the two disagreeing.
 
 ### Error kinds
 
@@ -133,11 +136,12 @@ Fetched registry data (Helm `index.yaml` files, OCI tag lists) is cached in a `r
 The dashboard is a single embedded page (`internal/dashboard/ui/`) with no build step and no
 CDN: Roboto and Roboto Mono are vendored under `/fonts/`, Material icons under
 `/assets/icons/`, CNCF project logos under `/assets/logos/`, and every glyph the page draws
-is one of those SVG files, masked over `currentColor`. Its look is the YKloud house style
-(Material 3): colour roles as tokens defined twice (`:root` dark, `[data-theme="light"]`),
-an app bar over a collapsible rail, a row of state filter chips, outlined cards holding
-tables, and tonal chips for state — the same system `ykloud` uses, so a change to one
-dashboard should be considered for the other.
+is one of those SVG files, masked over `currentColor`. Its look is a Material 3 house style:
+colour roles as tokens defined twice (`:root` dark, `[data-theme="light"]`), an app bar over
+a collapsible rail, a row of state filter chips, outlined cards holding tables, and tonal
+chips for state. The page can be read by attention, by reference kind or by repository; the
+rail also lists every repository with its update count and an error dot when its latest scan
+failed.
 
 Constraints that are not taste:
 
@@ -145,7 +149,7 @@ Constraints that are not taste:
   `img-src 'self'` and `script-src 'self'`, so a chevron is a CSS gradient and an inline
   `onclick=` is dropped in silence (`TestNoInlineScriptOrHandlers`).
 - **One glyph, one file.** Every icon is a Material SVG in `internal/dashboard/ui/icons/`,
-  served at `/assets/icons/<name>.svg` and drawn by one `.i-NAME` line in `app.css`; logos
+  served at `/assets/icons/<name>.svg` and drawn by one `.i-NAME` line in `icons.css`; logos
   are the same, as `.logo-NAME` lines (which is what lets the white Helm mark sit on a white
   card). `index.html` names its chrome icons by class, `app.js` builds the rest; both only
   ever use a name that has a rule and a file (`TestDashboardIconsResolve` keeps the three
@@ -159,16 +163,21 @@ Constraints that are not taste:
   no popup code to maintain.
 - **A clickable thing is found by its attribute, not its class.** The state chips carry
   `data-tile`, a dependency row carries `data-key`, the rail items `data-view`/`data-cat`,
-  the theme menu `data-theme-set`/`data-rail-set`; the one delegated listener matches those,
-  so restyling a control cannot silently detach it (`TestSummaryFiguresMatchTheTileFilters`
-  keeps the figures and the `TILES` table in step).
+  the repository links `data-repo`, the theme menu `data-theme-set`/`data-rail-set`; the one
+  delegated listener matches those, so restyling a control cannot silently detach it
+  (`TestSummaryFiguresMatchTheTileFilters` keeps the chips and the `TILES` table in step).
+- **The URL carries the whole view state.** View, repository, kind, scope, active chip,
+  search and the open dependency all live in the hash (`#view=…&repo=…&dep=…`), written with
+  `replaceState` so no keystroke enters the history: a filtered page is a link you can send,
+  and a reload restores it.
 - **Narrow screens reflow instead of scrolling sideways.** Below 900px the rail becomes one
   horizontally scrollable row above the content (the kind links join it; `display: contents`
   keeps them part of the rail's flex), the version chip drops out of the bar and the Notes
   column hides; below 600px the page head stacks and a dependency becomes a stacked row
   (status with its chips, reference, versions) — the 900px rule that drops that column only
   applies to widths where the row still fits one line.
-- **The state counts are Material filter chips, not figures.** One chip per `TILES` filter;
+- **The state counts are Material filter chips, not figures.** One chip per `TILES` filter,
+  drawn from the `CHIPS` table beside it (label, glyph, title) so the two cannot drift;
   a chip whose count is 0 hides unless it is the active filter, and the total is the "N
   checks" line beside the search, so there is no separate Checked figure. A chip's colour
   comes from its state's `--state` / `--state-text` / `--state-container` tokens.
@@ -189,7 +198,7 @@ Key metrics (the shipped Grafana dashboard charts all of them, mirroring the UI'
 - `update_checker_last_scan_time` — unix time of the newest successful repository scan over all repositories, read from the `RepositoryScan` resources, so it survives a dashboard restart. The staleness alert relies on it; it is deliberately label-free (see below).
 - `update_checker_repository_scan_failed{source,kind}` — `1` while a repository's latest scan failed, else `0`. Its dependencies keep their previous values, so the outdated metrics look unchanged without this.
 
-Both dashboards filter by repository: the UI's repository selector scopes its tiles and list, and the Grafana `repo` variable (`label_values(update_checker_dependencies_scanned, source)`, multi-value with All) goes into every panel query. `update_checker_last_scan_time` has no `source` label, so Grafana's *Last scan* panel stays global: it answers "is the scanner alive at all", and labelling it per repository would turn the staleness alert into one alert per repository.
+Both dashboards filter by repository: the UI's repository links scope its tiles and list, and the Grafana `repo` variable (`label_values(update_checker_dependencies_scanned, source)`, multi-value with All) goes into every panel query. `update_checker_last_scan_time` has no `source` label, so Grafana's *Last scan* panel stays global: it answers "is the scanner alive at all", and labelling it per repository would turn the staleness alert into one alert per repository.
 
 The chart ships opt-in CRDs (both disabled by default):
 
@@ -227,14 +236,19 @@ cmd/update-checker/     entrypoint; dashboard and scan wiring, flag parsing, sig
 internal/
   api/                  HTTP server bootstrap, route registration, middleware chain, /health + /ready
   report/               the contract between the two halves:
-    types.go            RepositoryScan, Dependency, names, labels, phases; kubebuilder markers for make generate
+    types.go            RepositoryScan, Dependency, labels, phases; kubebuilder markers for make generate
+    names.go            the DNS names of both kinds (repository and dependency identities)
     backend.go          Backend interface (list/put/delete)
     kube.go             Kube: dynamic client, create-or-update, one namespace
     file.go             Files: JSON under ./data, written atomically
     writer.go           Writer.Repo: changed-only writes, stale deletes, outdated_since, history cap; Writer.Prune
     poller.go           Poller: latest Snapshot of a Backend
   scan/
-    runner.go           RunnerOptions; walk once, run extractors, check versions concurrently, OnRepo per repository
+    runner.go           RunnerOptions; Run syncs the repositories and calls OnRepo per repository
+    workspace.go        the scan workspace and the symlink-safe scan root
+    walk.go             one walk, capped reads, references to pending checks
+    check.go            the chart and image version checks and their Result
+    concurrent.go       runConcurrent
     types.go            Result
   gitsync/              the only code that runs git or reads a credential: Syncer.Sync, RedactURL
   memlimit/             Go heap limit = 70% of the cgroup memory limit
@@ -246,7 +260,7 @@ internal/
                         version comparison), vendor.go (one dialect per vendor tag API), client.go (limits, HTTP client)
   metrics/              Collector over a report.Snapshot (leader-gated) mounted at /metrics
   trigger/              Trigger interface; Kubernetes (Job from the CronJob) and Process (child `scan`)
-  config/               YAML config loader
+  config/               YAML config loader; keys.go holds the yaml-node key checks
   middleware/           Recovery, Headers, Logger
   version/              Version, Commit, BuildDate vars (ldflags)
 ```
@@ -267,7 +281,9 @@ For each entry in `dependencies[]`:
 1. **Prepare** — during the walk every file goes through `PrepareFile`; FluxCD collects all `HelmRepository` and `OCIRepository` resources, keyed by `namespace/name`. A source written without `metadata.namespace` (Kustomize or a Flux Kustomization sets it at apply time) is keyed `/name` and matches a reference from any namespace unless an exact match exists. An `OCIRepository` is pinned by `spec.ref.semver` (a range, resolved against the registry) or else `spec.ref.tag`; a digest-only ref has no version to compare.
 2. **Extract** — after the walk, each `HelmRelease` is resolved against the map (via `spec.sourceRef`, `spec.chartRef`, or inline `repoURL`), then the same version lookup as above runs.
 
-Chart dependencies on `file://` subcharts or `@alias` / `alias:` repositories are skipped: there is no registry to ask. Image references that are still templates (`${VAR}`, `{{ … }}`, `$(…)`) are skipped for the same reason.
+Chart dependencies on `file://` subcharts or `@alias` / `alias:` repositories are skipped: there is no registry to ask. Image references that are still templates (`${VAR}`, `{{ … }}`, `$(…)`) are skipped for the same reason. So are HelmReleases whose source kind is not `HelmRepository`/`OCIRepository`, whose source is not among the scanned files, and whose chart or version is not pinned.
+
+Every skip is recorded, not dropped: the scan dedupes them per repository (name + reason, with a count), caps the list at `scan.MaxSkippedRefs` (50) and stores it in `RepositoryScan.status.skipped`. `/api/status` serves it as `repo_skipped`, and the "By repository" view names it on each repository card and rail link — a reference the checker declined is visible, never an absence.
 
 ### Bump size (scope)
 
@@ -331,7 +347,7 @@ Grafana dashboard need no image-specific handling.
 Files named `Dockerfile`/`Containerfile`, with or without a prefix/suffix (`Dockerfile.dev`, `api.Dockerfile`), contribute one result per `FROM` that names a real base image — enabled by `check_dockerfiles` (default `true`, independent of `check_images`) and checked with the same tag comparison, tag verification and digest-drift machinery as workload images.
 
 - Multi-stage builds report **every** base image; the stage that produces the published image is flagged (`final_stage` in the API, a "Stage: final" fact in the UI drawer).
-- Skipped: `FROM scratch`, references to an earlier stage of the same build, and build-arg bases (`FROM ${BASE}`) — none of them are registry lookups.
+- Skipped: `FROM scratch`, references to an earlier stage of the same build, and build-arg bases (`FROM ${BASE}`) — none of them are registry lookups. Build-arg and templated bases are recorded as skips; `scratch` and earlier-stage references are not, because they were never references to a registry.
 - Each result is labelled `<repo-relative file>/<stage name>`, or `<file>/stage<N>` for unnamed stages — e.g. `apps/api/Dockerfile/build`. The directory is part of the label because a bare file name is not unique in one repository: two modules can each carry a `Dockerfile` whose stages share aliases, and that collision is what made two results indistinguishable to Prometheus.
 
 ## Trust model & exposure
@@ -398,6 +414,7 @@ boundary it is given.
 Registry lookups are anonymous unless `registry_auth_file` names a Docker config file (the `.dockerconfigjson` of a `kubernetes.io/dockerconfigjson` Secret). The chart mounts `scanner.registryAuth.existingSecret` read-only, and only into the scan pod; a read-only robot account is enough.
 
 - Only the static `auths` entries are read. `credHelpers` / `credsStore` name programs to execute, and a mounted Secret must not be able to make the scanner run one.
+- When one registry appears under several keys (e.g. `docker.io` and `https://index.docker.io/v1/`), the key equal to the host wins; otherwise the keys are compared sorted, so the credential sent never depends on map iteration order.
 - Nothing ambient is consulted: not `~/.docker/config.json`, not `$DOCKER_CONFIG`, not a credential helper (`TestNoAmbientDockerCredentials`). go-containerregistry's `authn.DefaultKeychain` reads all three, so a local `make run` would otherwise send your own registry login to every scanned registry.
 - The file is read on every resolve, so a rotated Secret applies to the next scan without a restart. Registry clients, and the tokens they hold, are rebuilt for every scan.
 - A configured file that cannot be read fails `config.Load`.

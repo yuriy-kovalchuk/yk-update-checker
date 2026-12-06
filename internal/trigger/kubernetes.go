@@ -107,13 +107,18 @@ func (kt *Kubernetes) Running(ctx context.Context) bool {
 		return false
 	}
 	kt.mu.Lock()
-	defer kt.mu.Unlock()
-	if time.Since(kt.runningAt) < runningTTL {
-		return kt.running
+	cached, running := time.Since(kt.runningAt) < runningTTL, kt.running
+	kt.mu.Unlock()
+	if cached {
+		return running
 	}
+	// The fetch runs outside the mutex: a slow API server must not block a concurrent Trigger.
 	_, active, err := kt.activeJob(ctx)
-	kt.running, kt.runningAt = err == nil && active != "", time.Now()
-	return kt.running
+	state := err == nil && active != ""
+	kt.mu.Lock()
+	kt.running, kt.runningAt = state, time.Now()
+	kt.mu.Unlock()
+	return state
 }
 
 // activeJob returns the CronJob and the name of an unfinished scanner Job, if any.

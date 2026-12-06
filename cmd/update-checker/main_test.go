@@ -4,6 +4,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/yuriy-kovalchuk/yk-update-checker/internal/extractor"
 	"github.com/yuriy-kovalchuk/yk-update-checker/internal/scan"
 )
 
@@ -12,14 +13,14 @@ func TestFailRestRecordsOnlyTheScanError(t *testing.T) {
 	scanErr := errors.New("scan_timeout reached")
 	writeErr := errors.New("report write refused")
 	recorded := map[string]error{}
-	r := &reached{done: map[string]bool{}, write: func(repo string, _ []scan.Result, err error) error {
+	r := &reached{done: map[string]bool{}, write: func(repo string, _ []scan.Result, _ []extractor.SkippedRef, err error) error {
 		recorded[repo] = err
 		if repo == "b" {
 			return writeErr
 		}
 		return nil
 	}}
-	if err := r.onRepo("a", nil, nil); err != nil {
+	if err := r.onRepo("a", nil, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 

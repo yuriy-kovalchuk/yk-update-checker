@@ -153,7 +153,7 @@ func TestLoadRequiresHTTPSForCredentialAuth(t *testing.T) {
 			t.Errorf("error for %s should name the transport, got %v", c.url, err)
 		}
 	}
-	ok := "repos:\n  - name: app\n    repo: https://example.com/a.git\n    auth:\n        type: token\n        token_file: /tmp/t\n"
+	ok := "repos:\n  - name: app\n    repo: https://example.com/a.git\n    auth:\n        type: token\n        token_file: " + writeCredFile(t) + "\n"
 	if _, err := Load(writeConfig(t, ok)); err != nil {
 		t.Errorf("https + token should load, got %v", err)
 	}
@@ -162,6 +162,28 @@ func TestLoadRequiresHTTPSForCredentialAuth(t *testing.T) {
 		if _, err := Load(writeConfig(t, "repos:\n  - name: app\n    repo: "+url+"\n")); err != nil {
 			t.Errorf("%s without credentials should load, got %v", url, err)
 		}
+	}
+}
+
+// TestLoadRejectsMissingCredentialFiles: a missing credential file fails at load, not as an anonymous clone that surfaces as a distant auth error.
+func TestLoadRejectsMissingCredentialFiles(t *testing.T) {
+	for _, auth := range []string{
+		"type: token\n        token_file: /nonexistent/t",
+		"type: basic\n        password_file: /nonexistent/p",
+		"type: ssh\n        ssh_key_path: /nonexistent/id",
+	} {
+		cfg := "repos:\n  - name: app\n    repo: https://example.com/a.git\n    auth:\n        " + auth + "\n"
+		if _, err := Load(writeConfig(t, cfg)); err == nil {
+			t.Errorf("Load accepted a credential file that does not exist: %q", auth)
+		}
+	}
+	cred := filepath.Join(t.TempDir(), "cred")
+	if err := os.WriteFile(cred, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg := "repos:\n  - name: app\n    repo: https://example.com/a.git\n    auth:\n        type: token\n        token_file: " + cred + "\n"
+	if _, err := Load(writeConfig(t, cfg)); err != nil {
+		t.Errorf("Load rejected an existing credential file: %v", err)
 	}
 }
 
@@ -183,7 +205,7 @@ func TestLoadRejectsCredentialsWithoutAuthType(t *testing.T) {
 
 // TestLoadNormalizesAuthTypeInPlace: normalisation must reach the stored config, not only the validated copy.
 func TestLoadNormalizesAuthTypeInPlace(t *testing.T) {
-	cfg := "repos:\n  - name: app\n    repo: https://example.com/a.git\n    auth:\n        type:  basic \n        password_file: /tmp/p\n"
+	cfg := "repos:\n  - name: app\n    repo: https://example.com/a.git\n    auth:\n        type:  basic \n        password_file: " + writeCredFile(t) + "\n"
 	got, err := Load(writeConfig(t, cfg))
 	if err != nil {
 		t.Fatal(err)
@@ -192,9 +214,19 @@ func TestLoadNormalizesAuthTypeInPlace(t *testing.T) {
 		t.Errorf("stored auth.type = %q, want basic", got.Repos[0].Auth.Type)
 	}
 	// auth.type stays case-sensitive: "Basic" errors instead of silently disabling the credential.
-	if _, err := Load(writeConfig(t, "repos:\n  - name: app\n    repo: https://example.com/a.git\n    auth:\n        type: Basic\n        token_file: /tmp/t\n")); err == nil {
+	if _, err := Load(writeConfig(t, "repos:\n  - name: app\n    repo: https://example.com/a.git\n    auth:\n        type: Basic\n        token_file: "+writeCredFile(t)+"\n")); err == nil {
 		t.Error("auth.type \"Basic\" should be rejected, not silently lowercased")
 	}
+}
+
+// writeCredFile creates one readable credential file for a config that must load.
+func writeCredFile(t *testing.T) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "cred")
+	if err := os.WriteFile(path, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
 }
 
 func TestLoadRepoURLTransport(t *testing.T) {

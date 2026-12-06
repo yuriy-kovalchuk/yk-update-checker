@@ -1,0 +1,273 @@
+/*
+  The update-checker dashboard: Material 3, light and dark schemes, compact
+  density, every colour a token.
+
+  The token block, the base rules, and the components this page draws (app
+  bar, rail, toolbar, chips, cards, table, detail row). What is Material: the
+  tonal palette seeded from the cyan-blue mark, the surface-container ladder
+  for depth, the type scale, pill buttons, the drawer's pill indicator, and
+  Material icons as masks over currentColor.
+
+  The scheme is chosen by <html data-theme>: "light" or "dark", set by
+  theme.js from the person's choice, and absent for "follow the system", which
+  the prefers-color-scheme block answers. <html data-rail="mini"> collapses
+  the drawer to a rail of icons.
+
+  Two rules keep these stylesheets small enough to reason about:
+
+  1. Every colour, radius and space unit is a token. A component never names
+     a hex value.
+
+  2. An icon is a mask over currentColor, so a selected item, an error and a
+     button take the colour of the text around them and need no per-icon rule.
+*/
+
+@font-face {
+  font-family: "Roboto";
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("/fonts/roboto-latin-var.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA,
+    U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193,
+    U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: "Roboto Mono";
+  font-style: normal;
+  font-weight: 100 700;
+  font-display: swap;
+  src: url("/fonts/roboto-mono-latin-var.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA,
+    U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193,
+    U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+/* Material 3 colour roles, dark scheme, seeded from the mark's cyan-blue */
+:root {
+  color-scheme: dark;
+
+  --primary: #8fcdff;
+  --on-primary: #003450;
+  --primary-container: #004b72;
+  --on-primary-container: #cbe6ff;
+  --secondary-container: #374955;
+  --on-secondary-container: #d2e5f5;
+  --tertiary-container: #4d3e66;
+  --on-tertiary-container: #ecdcff;
+
+  --surface: #0f1418;
+  --surface-lowest: #0a0f13;
+  --surface-low: #171c20;
+  --surface-container: #1b2025;
+  --surface-high: #252b2f;
+  --surface-highest: #30363a;
+  --on-surface: #dee3e9;
+  --on-surface-variant: #c0c7cd;
+  --outline: #8a9297;
+  --outline-variant: #40484c;
+
+  --error: #ffb4ab;
+  --on-error: #690005;
+  --error-container: #93000a;
+  --on-error-container: #ffdad6;
+  /* Material 3 has no success or warning role; these are the same tone pairs,
+     in green and in amber. */
+  --success: #8cd7a0;
+  --success-container: #0f3a1f;
+  --on-success-container: #a8f4bb;
+  --warning: #ffdeae;
+  --warning-container: #5f4300;
+  --on-warning-container: #ffdeae;
+
+  /* A card is a tone above the page in the dark scheme and needs no edge. */
+  --card: var(--surface-container);
+  --card-edge: transparent;
+  --scrim: rgba(0, 0, 0, .55);
+  --shadow: 0 2px 6px 2px rgba(0, 0, 0, .15), 0 1px 2px rgba(0, 0, 0, .30);
+
+  /* state layers: the overlay a hovered or pressed element takes, in its own ink */
+  --hover: 8%;
+  --press: 12%;
+
+  --r-xs: 4px;
+  --r-sm: 6px;
+  --r-md: 10px;
+  --r-lg: 14px;
+  --r-full: 999px;
+  --sp: 8px;
+
+  --font: Roboto, system-ui, -apple-system, "Segoe UI", "Helvetica Neue", sans-serif;
+  --mono: "Roboto Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  /* Compact density: Material's -2 step on controls and rows. */
+  --bar: 52px;
+  --drawer: 224px;
+  --drawer-mini: 60px;
+  --row: 40px;
+  --ctl: 32px;
+  --content: 1440px;
+}
+
+/* The light scheme, from the same seed. Cards are the lowest surface on a page a
+   tone below it, with an outline, because a light surface ladder alone is too
+   faint to read as an edge. */
+:root[data-theme="light"] {
+  color-scheme: light;
+
+  --primary: #00639a;
+  --on-primary: #ffffff;
+  --primary-container: #cde5ff;
+  --on-primary-container: #001d32;
+  --secondary-container: #d4e4f6;
+  --on-secondary-container: #0d1d2a;
+  --tertiary-container: #eddcff;
+  --on-tertiary-container: #25005a;
+
+  --surface: #f3f5f9;
+  --surface-lowest: #ffffff;
+  --surface-low: #f7f9fc;
+  --surface-container: #eceef3;
+  --surface-high: #e6e8ed;
+  --surface-highest: #e0e3e8;
+  --on-surface: #181c20;
+  --on-surface-variant: #41474d;
+  --outline: #71787e;
+  --outline-variant: #d3d8de;
+
+  --error: #ba1a1a;
+  --on-error: #ffffff;
+  --error-container: #ffdad6;
+  --on-error-container: #410002;
+  --success: #1e6b38;
+  --success-container: #c4efcd;
+  --on-success-container: #00210c;
+  --warning: #7a5900;
+  --warning-container: #ffd8a5;
+  --on-warning-container: #271900;
+
+  --card: var(--surface-lowest);
+  --card-edge: var(--outline-variant);
+  --scrim: rgba(0, 0, 0, .32);
+  --shadow: 0 2px 6px 2px rgba(0, 0, 0, .08), 0 1px 2px rgba(0, 0, 0, .16);
+}
+
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme]) {
+    color-scheme: light;
+
+    --primary: #00639a;
+    --on-primary: #ffffff;
+    --primary-container: #cde5ff;
+    --on-primary-container: #001d32;
+    --secondary-container: #d4e4f6;
+    --on-secondary-container: #0d1d2a;
+    --tertiary-container: #eddcff;
+    --on-tertiary-container: #25005a;
+
+    --surface: #f3f5f9;
+    --surface-lowest: #ffffff;
+    --surface-low: #f7f9fc;
+    --surface-container: #eceef3;
+    --surface-high: #e6e8ed;
+    --surface-highest: #e0e3e8;
+    --on-surface: #181c20;
+    --on-surface-variant: #41474d;
+    --outline: #71787e;
+    --outline-variant: #d3d8de;
+
+    --error: #ba1a1a;
+    --on-error: #ffffff;
+    --error-container: #ffdad6;
+    --on-error-container: #410002;
+    --success: #1e6b38;
+    --success-container: #c4efcd;
+    --on-success-container: #00210c;
+    --warning: #7a5900;
+    --warning-container: #ffd8a5;
+    --on-warning-container: #271900;
+
+    --card: var(--surface-lowest);
+    --card-edge: var(--outline-variant);
+    --scrim: rgba(0, 0, 0, .32);
+    --shadow: 0 2px 6px 2px rgba(0, 0, 0, .08), 0 1px 2px rgba(0, 0, 0, .16);
+  }
+}
+
+/* ----------------------------------------------------------------- base -- */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--surface);
+  color: var(--on-surface);
+  font: 400 13px/18px var(--font);
+  letter-spacing: .2px;
+  min-height: 100vh;
+}
+
+h1,
+h2,
+h3 {
+  margin: 0;
+  font-weight: 400;
+  letter-spacing: 0;
+}
+
+h1 {
+  font-size: 22px;
+  line-height: 28px;
+}
+
+h2 {
+  font-size: 18px;
+  line-height: 24px;
+}
+
+p {
+  margin: 0 0 calc(var(--sp) * 1.5);
+}
+
+a {
+  color: var(--primary);
+  text-decoration: none;
+}
+
+a:hover {
+  text-decoration: underline;
+}
+
+code,
+kbd {
+  font: 400 12px/1.4 var(--mono);
+  background: var(--surface-high);
+  border-radius: var(--r-xs);
+  padding: 1px 5px;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+.muted {
+  color: var(--on-surface-variant);
+}
+
+.spacer {
+  flex: 1;
+}
+

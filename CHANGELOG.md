@@ -4,10 +4,23 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- **Skipped references are recorded, not silent**: references the scan sees but no registry can answer for — `file://` subcharts, `@alias` repositories, templated image tags, build-arg `FROM` bases, and HelmReleases whose source kind is not `HelmRepository`/`OCIRepository`, whose source is not among the scanned files, or whose chart is not pinned — are stored per repository in `RepositoryScan.status.skipped` (deduped with a count, capped at 50). `/api/status` serves them as `repo_skipped`, and the "By repository" view names them on each repository card and rail link, so a reference the checker declined never reads as an absence
+
+### Fixed
+- **Registry auth file resolves deterministically**: when a Docker config lists one registry under several keys (`docker.io` and `https://index.docker.io/v1/`), the key equal to the host now wins, and the remaining candidates are compared sorted — previously the first map-order match was sent, so which credential answered could change between scans
+
+### Changed
+- **The dashboard says each thing once**: the toolbar's Repository select is gone — the rail's repository links already carry the counts, the fail-dots and the skip tooltips — the Notes column no longer repeats the state column's scope badge, the stray-tag chip and row state are renamed "Rejected" so "skipped" now means only "no registry can answer", and a repository card carries the rail's error dot when that repo's latest scan failed
+- **The whole view state lives in the URL**: view, repository, kind, scope, active chip, search and the open dependency are written to the hash (`replaceState`, so no keystroke enters the history) and restored on load — "major updates in homelab" is now a link you can send
+- **Runtime image pin**: `alpine/git:v2.54.0` → `alpine/git:v2.54.1`, digest `sha256:6a1fdb96…` → `sha256:27279f41…`, verified against the registry index and the images' own package databases on both architectures: the base now ships git `2.54.1-r0`, openssh `10.3_p1-r2`, perl `5.42.3-r0`, libexpat `2.11.0-r0` and libcurl `8.23.0-r0`, so the CVE-carrying git `2.54.0-r0` is gone from the base itself. `apk upgrade` stays: the base still freezes its packages at its own build date
+
 ## [0.4.5] - 2026-11-28
 
 ### Changed
-- **The dashboard now uses the YKloud house style** (Material 3, shared with `ykloud`) instead of the Google Cloud console look: dark is the default scheme with light a choice, density from the house tokens (52px app bar, 40px rows, 32px controls), the brand on a tonal mark, and the same outlined-card/tonal-chip component set the tables already used
+- **The dashboard now uses a Material 3 house style** instead of the Google Cloud console look: dark is the default scheme with light a choice, density from the house tokens (52px app bar, 40px rows, 32px controls), the brand on a tonal mark, and the same outlined-card/tonal-chip component set the tables already used
 - **The theme menu and the rail collapse moved into the app bar**: the old header toggle (system → light → dark) is now a native `<details>` menu with System/Light/Dark items, and the same menu toggles **a collapsible rail** — mini mode is icon-only with the labels as tooltips. Both choices are per browser in `localStorage` (`update-checker-theme`, `update-checker-rail`), set in `<head>` before the first paint; a value the old toggle stored is still honoured
 - **Icons are files, not a table**: every glyph is a Material SVG under `/assets/icons/` (Apache 2.0, `icons/LICENSE`), drawn as a CSS mask over `currentColor` — one `.i-NAME` rule per glyph, no inline SVG path table in `app.js` and no icon font. The CNCF logos work the same way (`.logo-NAME` masks), which is what lets the white Helm mark sit on a white card
 - **Narrow screens reflow the new chrome**: below 900px the rail becomes one horizontally scrollable row above the content (the reference-kind links join it instead of a kind `<select>`), the version chip drops out of the bar, and the Notes column hides until a row stacks; below 600px the page head stacks and each dependency becomes a stacked row. Checked at 1440, 900 and 390 CSS px, light and dark, full and mini rail, with no horizontal page scroll
