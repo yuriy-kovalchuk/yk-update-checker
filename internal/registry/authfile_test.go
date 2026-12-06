@@ -161,3 +161,60 @@ func TestNoAmbientDockerCredentials(t *testing.T) {
 		t.Error("a docker credential helper was executed")
 	}
 }
+
+// TestResolvePrefersExactKey: a registry listed under several keys resolves to the exact host key's credentials, every time — map order must not decide which credential is sent.
+func TestResolvePrefersExactKey(t *testing.T) {
+	path := writeAuthFile(t, map[string]any{
+		"auths": map[string]any{
+			"https://index.docker.io/v1/": map[string]string{"username": "httpskey"},
+			"docker.io":                   map[string]string{"username": "aliaskey"},
+			"index.docker.io":             map[string]string{"username": "exactkey"},
+		},
+	})
+	kc := authFileKeychain{path: path}
+	reg, err := name.NewRegistry("index.docker.io")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 20 {
+		a, err := kc.Resolve(reg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := a.Authorization()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg.Username != "exactkey" {
+			t.Fatalf("username = %q, want exactkey (the exact host key must win)", cfg.Username)
+		}
+	}
+}
+
+// TestResolveFallbackIsSorted: with no exact key, the sorted key decides, so two non-exact keys naming one registry still resolve the same way every time.
+func TestResolveFallbackIsSorted(t *testing.T) {
+	path := writeAuthFile(t, map[string]any{
+		"auths": map[string]any{
+			"https://index.docker.io/v1/": map[string]string{"username": "httpskey"},
+			"docker.io":                   map[string]string{"username": "aliaskey"},
+		},
+	})
+	kc := authFileKeychain{path: path}
+	reg, err := name.NewRegistry("index.docker.io")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 20 {
+		a, err := kc.Resolve(reg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := a.Authorization()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg.Username != "aliaskey" {
+			t.Fatalf("username = %q, want aliaskey (docker.io sorts before https://…)", cfg.Username)
+		}
+	}
+}

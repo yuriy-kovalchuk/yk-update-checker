@@ -74,6 +74,11 @@ spec:
                 - failed
                 - outdated
                 type: object
+              duration_seconds:
+                description: DurationSeconds is how long the latest run spent on this
+                  repository.
+                minimum: 0
+                type: number
               error:
                 description: ErrorInfo is a classified failure.
                 properties:
@@ -147,6 +152,29 @@ spec:
               repo:
                 maxLength: 253
                 type: string
+              skipped:
+                description: Skipped lists references the scan saw but no registry
+                  can answer (file://, @alias, templated, build-arg bases), bounded
+                  by scan.MaxSkippedRefs.
+                items:
+                  description: SkippedRef is a reference the checker saw but no registry
+                    can answer for, recorded so a skip never reads as an absence.
+                  properties:
+                    count:
+                      minimum: 1
+                      type: integer
+                    name:
+                      maxLength: 255
+                      type: string
+                    reason:
+                      maxLength: 255
+                      type: string
+                  required:
+                  - name
+                  - reason
+                  type: object
+                maxItems: 50
+                type: array
             required:
             - counts
             - last_scan_time

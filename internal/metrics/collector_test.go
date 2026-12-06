@@ -3,11 +3,16 @@ package metrics
 import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
+	"context"
+	"net/http"
+	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/testutil"
 
+	"github.com/yuriy-kovalchuk/yk-update-checker/internal/extractor"
 	"github.com/yuriy-kovalchuk/yk-update-checker/internal/report"
 	"github.com/yuriy-kovalchuk/yk-update-checker/internal/scan"
 )
@@ -16,6 +21,7 @@ import (
 type testRepo struct {
 	results   []scan.Result
 	scannedAt metav1.Time
+	duration  float64
 }
 
 // Save replaces the stored scan, as a rescan would.
@@ -32,7 +38,7 @@ func (r *testRepo) snap() report.Snapshot {
 	}
 	if !r.scannedAt.IsZero() {
 		at := r.scannedAt
-		s.Repos = []report.RepositoryScan{{Status: report.RepoStatus{Repo: "gitops", LastSuccessTime: &at}}}
+		s.Repos = []report.RepositoryScan{{Status: report.RepoStatus{Repo: "gitops", LastSuccessTime: &at, DurationSeconds: r.duration}}}
 	}
 	return s
 }
@@ -201,4 +207,108 @@ func mustNewRegistry(t *testing.T) *prometheus.Registry {
 	reg := prometheus.NewRegistry()
 	t.Cleanup(func() { /* registry GC */ })
 	return reg
+}
+
+// TestResultCollector_ScanDuration: the latest run's stored duration is exported per repository; a zero duration exports nothing.
+func TestResultCollector_ScanDuration(t *testing.T) {
+	repo := &testRepo{scannedAt: metav1.Now(), duration: 90}
+	reg := mustNewRegistry(t)
+	reg.MustRegister(NewResultCollector(repo.snap, nil))
+
+	if count := testutil.CollectAndCount(reg, "update_checker_repository_scan_duration_seconds"); count != 1 {
+		t.Fatalf("expected 1 duration series, got %d", count)
+	}
+	families, err := reg.Gather()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, mf := range families {
+		if mf.GetName() != "update_checker_repository_scan_duration_seconds" {
+			continue
+		}
+		for _, m := range mf.GetMetric() {
+			if value := m.GetGauge().GetValue(); value != 90 {
+				t.Errorf("duration = %v, want 90", value)
+			}
+			if len(m.GetLabel()) != 1 || m.GetLabel()[0].GetName() != "source" || m.GetLabel()[0].GetValue() != "gitops" {
+				t.Errorf("labels = %v, want source=gitops", m.GetLabel())
+			}
+		}
+	}
+
+	zero := &testRepo{scannedAt: metav1.Now()}
+	zeroReg := mustNewRegistry(t)
+	zeroReg.MustRegister(NewResultCollector(zero.snap, nil))
+	if count := testutil.CollectAndCount(zeroReg, "update_checker_repository_scan_duration_seconds"); count != 0 {
+		t.Errorf("zero duration exported %d series, want 0", count)
+	}
+}
+
+// TestResultCollector_AckedDropsOutdated: an acknowledged reference has no outdated series, so its alert resolves; the others stay.
+func TestResultCollector_AckedDropsOutdated(t *testing.T) {
+	outdated := func(dep string) scan.Result {
+		return scan.Result{Source: "s", Dependency: dep, Type: "image", CurrentVersion: "1.0", LatestVersion: "2.0", UpdateAvailable: true}
+	}
+	snap := func() report.Snapshot {
+		return report.Snapshot{
+			Repos: []report.RepositoryScan{{Status: report.RepoStatus{Repo: "s"}}},
+			Deps: []report.Dependency{
+				{ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{report.LabelAcknowledged: "true"}}, Status: report.DepStatus{Result: outdated("nginx")}},
+				{Status: report.DepStatus{Result: outdated("redis")}},
+			},
+		}
+	}
+	reg := mustNewRegistry(t)
+	reg.MustRegister(NewResultCollector(snap, nil))
+	if count := testutil.CollectAndCount(reg, "update_checker_dependency_outdated_info"); count != 1 {
+		t.Errorf("expected 1 outdated series (the acked one dropped), got %d", count)
+	}
+}
+
+// TestResultCollector_DependencyAge: the age gauge says how long a reference has been outdated; an acknowledged or age-unknown one exports nothing.
+func TestResultCollector_DependencyAge(t *testing.T) {
+	since := metav1.NewTime(time.Now().Add(-71 * time.Hour))
+	outdated := scan.Result{Source: "s", Dependency: "nginx", Type: "image", CurrentVersion: "1.0", LatestVersion: "2.0", UpdateAvailable: true}
+	snap := func() report.Snapshot {
+		return report.Snapshot{
+			Repos: []report.RepositoryScan{{Status: report.RepoStatus{Repo: "s"}}},
+			Deps: []report.Dependency{
+				{Status: report.DepStatus{Result: outdated, OutdatedSince: &since}},
+				{ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{report.LabelAcknowledged: "true"}}, Status: report.DepStatus{Result: outdated, OutdatedSince: &since}},
+				{Status: report.DepStatus{Result: outdated}},
+			},
+		}
+	}
+	reg := mustNewRegistry(t)
+	reg.MustRegister(NewResultCollector(snap, nil))
+	if count := testutil.CollectAndCount(reg, "update_checker_dependency_age_days"); count != 1 {
+		t.Fatalf("expected 1 age series, got %d", count)
+	}
+	families, err := reg.Gather()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, mf := range families {
+		if mf.GetName() == "update_checker_dependency_age_days" && mf.GetMetric()[0].GetGauge().GetValue() != 2 {
+			t.Errorf("age = %v, want 2 days", mf.GetMetric()[0].GetGauge().GetValue())
+		}
+	}
+}
+
+// TestResultCollector_SkippedRefs: recorded skips aggregate per reason, so the checker's blind spots become visible and alertable.
+func TestResultCollector_SkippedRefs(t *testing.T) {
+	snap := func() report.Snapshot {
+		return report.Snapshot{
+			Repos: []report.RepositoryScan{{Status: report.RepoStatus{Repo: "s", Skipped: []extractor.SkippedRef{
+				{Name: "common", Reason: "local or aliased repository, not a registry", Count: 2},
+				{Name: "redis", Reason: "local or aliased repository, not a registry", Count: 1},
+				{Name: "app", Reason: "templated reference", Count: 3},
+			}}}},
+		}
+	}
+	exp := Handler(snap, nil)
+	w := httptest.NewRecorder()
+	exp.ServeHTTP(w, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/metrics", nil))
+	mustContain(t, w.Body.String(), `update_checker_references_skipped{reason="local or aliased repository, not a registry",source="s"} 3`)
+	mustContain(t, w.Body.String(), `update_checker_references_skipped{reason="templated reference",source="s"} 3`)
 }

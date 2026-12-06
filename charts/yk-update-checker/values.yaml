@@ -213,4 +213,9 @@ metrics:
       enabled: true
       severity: warning
       for: 1m
+    # Fires when a reference has been outdated for more than `days` days; acked references carry no age series, so the ack label is the silence.
+    outdatedAge:
+      enabled: true
+      days: 30
+      severity: warning
 

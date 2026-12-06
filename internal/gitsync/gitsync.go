@@ -137,11 +137,19 @@ func authEnv(repo config.Repo) ([]string, error) {
 			extra = append(extra, "GIT_SSH_COMMAND="+cmd)
 		}
 	case "token":
-		if tok := secret(auth.Token, auth.TokenFile); tok != "" {
+		tok, err := secret(auth.Token, auth.TokenFile)
+		if err != nil {
+			return nil, fmt.Errorf("repo %q: %w", repo.Name, err)
+		}
+		if tok != "" {
 			pairs = append(pairs, authHeader(repo.URL, "git", tok))
 		}
 	case "basic":
-		if pass := secret(auth.Password, auth.PasswordFile); pass != "" {
+		pass, err := secret(auth.Password, auth.PasswordFile)
+		if err != nil {
+			return nil, fmt.Errorf("repo %q: %w", repo.Name, err)
+		}
+		if pass != "" {
 			pairs = append(pairs, authHeader(repo.URL, auth.Username, pass))
 		}
 	}
@@ -205,35 +213,24 @@ func authHeader(url, user, pass string) [2]string {
 }
 
 // secret returns the inline credential, or else the contents of its file.
-func secret(inline, file string) string {
+func secret(inline, file string) (string, error) {
 	if inline != "" || file == "" {
-		return inline
+		return inline, nil
 	}
-	return readCredFile(file)
-}
-
-func readCredFile(path string) string {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		// Do not log err or path: CodeQL (go/clear-text-logging) treats values flowing from credential-file configuration as sensitive.
-		slog.Warn("credential file unreadable")
-		return ""
+	data, err := os.ReadFile(file)
+	cred := strings.TrimSpace(string(data))
+	// The path and the value stay out of the error: credential locations and contents are sensitive.
+	if err != nil || cred == "" {
+		return "", errkind.Wrap(errkind.Auth, errors.New("the configured credential file is missing or empty"))
 	}
-	return strings.TrimSpace(string(data))
+	return cred, nil
 }
 
 // RedactURL drops a user[:password]@ from a URL before it is logged.
 func RedactURL(u string) string {
-	scheme, rest := "", u
-	if i := strings.Index(u, "://"); i >= 0 {
-		scheme, rest = u[:i+3], u[i+3:]
+	start, end, found := config.CredRange(u)
+	if !found {
+		return u
 	}
-	authority, tail := rest, ""
-	if j := strings.IndexByte(rest, '/'); j >= 0 {
-		authority, tail = rest[:j], rest[j:]
-	}
-	if at := strings.LastIndexByte(authority, '@'); at >= 0 {
-		authority = authority[at+1:]
-	}
-	return scheme + authority + tail
+	return u[:start] + u[end+1:]
 }

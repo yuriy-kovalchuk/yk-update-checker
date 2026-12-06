@@ -11,8 +11,10 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/yuriy-kovalchuk/yk-update-checker/internal/errkind"
+	"github.com/yuriy-kovalchuk/yk-update-checker/internal/extractor"
 	"github.com/yuriy-kovalchuk/yk-update-checker/internal/scan"
 	"github.com/yuriy-kovalchuk/yk-update-checker/internal/trigger"
 )
@@ -27,7 +29,7 @@ func TestWriterRecordsAndUpdatesInPlace(t *testing.T) {
 	f := Files{Dir: t.TempDir()}
 	w := Writer{Backend: f, History: 2}
 
-	if err := w.Repo(ctx, "homelab", []scan.Result{res("a", "1.0", "1.1", "sha:1"), res("b", "2.0", "", "")}, nil); err != nil {
+	if err := w.Repo(ctx, scan.RepoScan{Repo: "homelab", Results: []scan.Result{res("a", "1.0", "1.1", "sha:1"), res("b", "2.0", "", "")}}); err != nil {
 		t.Fatal(err)
 	}
 	first, _ := f.ListDependencies(ctx, RepoID("homelab"))
@@ -38,7 +40,7 @@ func TestWriterRecordsAndUpdatesInPlace(t *testing.T) {
 	stamp := modTime(t, f, "b", first)
 
 	// Rescan: a's digest moved, b unchanged, c new; nothing for b should be rewritten.
-	if err := w.Repo(ctx, "homelab", []scan.Result{res("a", "1.0", "1.1", "sha:2"), res("b", "2.0", "", ""), res("c", "3.0", "", "")}, nil); err != nil {
+	if err := w.Repo(ctx, scan.RepoScan{Repo: "homelab", Results: []scan.Result{res("a", "1.0", "1.1", "sha:2"), res("b", "2.0", "", ""), res("c", "3.0", "", "")}}); err != nil {
 		t.Fatal(err)
 	}
 	deps, _ := f.ListDependencies(ctx, RepoID("homelab"))
@@ -57,7 +59,7 @@ func TestWriterRecordsAndUpdatesInPlace(t *testing.T) {
 	}
 
 	// A removed reference disappears; history is capped.
-	if err := w.Repo(ctx, "homelab", []scan.Result{res("a", "1.0", "1.1", "sha:2")}, nil); err != nil {
+	if err := w.Repo(ctx, scan.RepoScan{Repo: "homelab", Results: []scan.Result{res("a", "1.0", "1.1", "sha:2")}}); err != nil {
 		t.Fatal(err)
 	}
 	if deps, _ := f.ListDependencies(ctx, ""); len(deps) != 1 {
@@ -73,10 +75,10 @@ func TestWriterFailedScanKeepsDependencies(t *testing.T) {
 	ctx := context.Background()
 	f := Files{Dir: t.TempDir()}
 	w := Writer{Backend: f, History: 10}
-	if err := w.Repo(ctx, "homelab", []scan.Result{res("a", "1.0", "1.1", "")}, nil); err != nil {
+	if err := w.Repo(ctx, scan.RepoScan{Repo: "homelab", Results: []scan.Result{res("a", "1.0", "1.1", "")}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := w.Repo(ctx, "homelab", nil, errkind.Wrap(errkind.Auth, errors.New("denied"))); err != nil {
+	if err := w.Repo(ctx, scan.RepoScan{Repo: "homelab", Err: errkind.Wrap(errkind.Auth, errors.New("denied"))}); err != nil {
 		t.Fatal(err)
 	}
 	if deps, _ := f.ListDependencies(ctx, ""); len(deps) != 1 {
@@ -86,6 +88,30 @@ func TestWriterFailedScanKeepsDependencies(t *testing.T) {
 	st := repos[0].Status
 	if st.Phase != PhaseFailed || st.Error == nil || st.Error.Kind != errkind.Auth || st.LastSuccessTime == nil {
 		t.Errorf("status = %+v, want failed/auth with the last success kept", st)
+	}
+}
+
+// TestFailedHistoryRunRecordsNoCounts: a failed run checked nothing, so its history entry must not repeat the previous success's counts.
+func TestFailedHistoryRunRecordsNoCounts(t *testing.T) {
+	ctx := context.Background()
+	f := Files{Dir: t.TempDir()}
+	w := Writer{Backend: f, History: 10}
+	if err := w.Repo(ctx, scan.RepoScan{Repo: "homelab", Results: []scan.Result{res("a", "1.0", "1.1", ""), res("b", "1.0", "", "")}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Repo(ctx, scan.RepoScan{Repo: "homelab", Err: errors.New("boom")}); err != nil {
+		t.Fatal(err)
+	}
+	repos, _ := f.ListRepositoryScans(ctx)
+	history := repos[0].Status.History
+	if len(history) != 2 {
+		t.Fatalf("history = %+v, want the failed run on top of the successful one", history)
+	}
+	if history[0].Phase != PhaseFailed || history[0].Counts != (Counts{}) {
+		t.Errorf("failed history entry = %+v, want zero counts", history[0])
+	}
+	if history[1].Counts.Checked != 2 || history[1].Counts.Outdated != 1 {
+		t.Errorf("successful history entry = %+v, want its own counts", history[1])
 	}
 }
 
@@ -112,7 +138,7 @@ func TestPruneRemovesUnconfiguredRepositories(t *testing.T) {
 	for _, repo := range []string{"keep", "gone"} {
 		r := res("a", "1.0", "1.1", "")
 		r.Source = repo
-		if err := w.Repo(ctx, repo, []scan.Result{r}, nil); err != nil {
+		if err := w.Repo(ctx, scan.RepoScan{Repo: repo, Results: []scan.Result{r}}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -133,7 +159,7 @@ func TestAnotherReleaseIsLeftAlone(t *testing.T) {
 	a := Writer{Backend: f, History: 3, Instance: "stack-a"}
 	b := Writer{Backend: f, History: 1, Instance: "stack-b"}
 
-	if err := a.Repo(ctx, "homelab", []scan.Result{res("nginx", "1.0", "1.2", "")}, nil); err != nil {
+	if err := a.Repo(ctx, scan.RepoScan{Repo: "homelab", Results: []scan.Result{res("nginx", "1.0", "1.2", "")}}); err != nil {
 		t.Fatal(err)
 	}
 	// stack-b does not configure homelab, so Prune must not reach across releases.
@@ -144,7 +170,7 @@ func TestAnotherReleaseIsLeftAlone(t *testing.T) {
 		t.Errorf("dependencies after another release pruned = %d, want stack-a's kept", len(deps))
 	}
 	// Both releases configure homelab, so they would write the same object: the second refuses instead of clobbering.
-	if err := b.Repo(ctx, "homelab", []scan.Result{res("redis", "7.0", "7.1", "")}, nil); errkind.Of(err) != errkind.Unsupported {
+	if err := b.Repo(ctx, scan.RepoScan{Repo: "homelab", Results: []scan.Result{res("redis", "7.0", "7.1", "")}}); errkind.Of(err) != errkind.Unsupported {
 		t.Errorf("scanning a repository stack-a owns = %v, want an unsupported failure", err)
 	}
 	deps, _ := f.ListDependencies(ctx, "")
@@ -157,7 +183,7 @@ func TestAnotherReleaseIsLeftAlone(t *testing.T) {
 func TestUnreadableReportIsSkipped(t *testing.T) {
 	ctx := context.Background()
 	f := Files{Dir: t.TempDir()}
-	if err := (Writer{Backend: f, History: 1}).Repo(ctx, "homelab", []scan.Result{res("a", "1.0", "", "")}, nil); err != nil {
+	if err := (Writer{Backend: f, History: 1}).Repo(ctx, scan.RepoScan{Repo: "homelab", Results: []scan.Result{res("a", "1.0", "", "")}}); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(f.Dir, "dependencies", "broken.json"), []byte("{not json"), 0o600); err != nil {
@@ -199,7 +225,7 @@ func TestRepositoryOverTheCapFails(t *testing.T) {
 	for i := range results {
 		results[i] = res(strconv.Itoa(i), "1.0", "", "")
 	}
-	if err := w.Repo(ctx, "homelab", results, nil); err != nil {
+	if err := w.Repo(ctx, scan.RepoScan{Repo: "homelab", Results: results}); err != nil {
 		t.Fatal(err)
 	}
 	repos, _ := f.ListRepositoryScans(ctx)
@@ -230,12 +256,92 @@ func TestFilesLockAllowsOneScan(t *testing.T) {
 func TestWriterLabelsTheRelease(t *testing.T) {
 	ctx := context.Background()
 	f := Files{Dir: t.TempDir()}
-	if err := (Writer{Backend: f, History: 1, Instance: "prod"}).Repo(ctx, "homelab", []scan.Result{res("a", "1.0", "", "")}, nil); err != nil {
+	if err := (Writer{Backend: f, History: 1, Instance: "prod"}).Repo(ctx, scan.RepoScan{Repo: "homelab", Results: []scan.Result{res("a", "1.0", "", "")}}); err != nil {
 		t.Fatal(err)
 	}
 	repos, _ := f.ListRepositoryScans(ctx)
 	deps, _ := f.ListDependencies(ctx, "")
 	if repos[0].Labels[LabelInstance] != "prod" || deps[0].Labels[LabelInstance] != "prod" {
 		t.Errorf("labels %v / %v, want app.kubernetes.io/instance=prod on both kinds", repos[0].Labels, deps[0].Labels)
+	}
+}
+
+// TestSkippedRefsStoredAndCleared: a successful scan records its skipped refs, and a later scan without them clears the list.
+func TestSkippedRefsStoredAndCleared(t *testing.T) {
+	ctx := context.Background()
+	f := Files{Dir: t.TempDir()}
+	w := Writer{Backend: f, History: 1}
+	skipped := []extractor.SkippedRef{{Name: "common", Reason: "local or aliased repository, not a registry", Count: 2}}
+	if err := w.Repo(ctx, scan.RepoScan{Repo: "homelab", Skipped: skipped}); err != nil {
+		t.Fatal(err)
+	}
+	repos, _ := f.ListRepositoryScans(ctx)
+	if len(repos[0].Status.Skipped) != 1 || repos[0].Status.Skipped[0] != skipped[0] {
+		t.Errorf("skipped = %+v, want %+v", repos[0].Status.Skipped, skipped)
+	}
+	if err := w.Repo(ctx, scan.RepoScan{Repo: "homelab", Results: []scan.Result{res("a", "1.0", "", "")}}); err != nil {
+		t.Fatal(err)
+	}
+	repos, _ = f.ListRepositoryScans(ctx)
+	if len(repos[0].Status.Skipped) != 0 {
+		t.Errorf("skipped = %+v, want cleared", repos[0].Status.Skipped)
+	}
+}
+
+// TestFailedScanKeepsPreviousSkipped: a failed scan keeps the recorded skips of the last successful one, like its dependencies.
+func TestFailedScanKeepsPreviousSkipped(t *testing.T) {
+	ctx := context.Background()
+	f := Files{Dir: t.TempDir()}
+	w := Writer{Backend: f, History: 1}
+	skipped := []extractor.SkippedRef{{Name: "common", Reason: "local or aliased repository, not a registry", Count: 1}}
+	if err := w.Repo(ctx, scan.RepoScan{Repo: "homelab", Skipped: skipped}); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Repo(ctx, scan.RepoScan{Repo: "homelab", Err: errors.New("boom")}); err != nil {
+		t.Fatal(err)
+	}
+	repos, _ := f.ListRepositoryScans(ctx)
+	if len(repos[0].Status.Skipped) != 1 {
+		t.Errorf("skipped = %+v, want the previous scan's kept", repos[0].Status.Skipped)
+	}
+}
+
+// TestRepoStoresDuration: the latest run's duration is stored for the duration metric, on success and on failure alike.
+func TestRepoStoresDuration(t *testing.T) {
+	ctx := context.Background()
+	f := Files{Dir: t.TempDir()}
+	w := Writer{Backend: f, History: 1}
+	if err := w.Repo(ctx, scan.RepoScan{Repo: "homelab", Results: []scan.Result{res("a", "1.0", "", "")}, Duration: 90 * time.Second}); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Repo(ctx, scan.RepoScan{Repo: "homelab", Err: errors.New("boom"), Duration: 5 * time.Second}); err != nil {
+		t.Fatal(err)
+	}
+	repos, _ := f.ListRepositoryScans(ctx)
+	if got := repos[0].Status.DurationSeconds; got != 5 {
+		t.Errorf("duration_seconds = %v, want the latest run's 5", got)
+	}
+}
+
+// TestAckLabelSurvivesRescan: the operator's ack label is carried over when the reference changes, so a rescan cannot wipe the silence.
+func TestAckLabelSurvivesRescan(t *testing.T) {
+	ctx := context.Background()
+	f := Files{Dir: t.TempDir()}
+	w := Writer{Backend: f, History: 1}
+	if err := w.Repo(ctx, scan.RepoScan{Repo: "homelab", Results: []scan.Result{res("a", "1.0", "1.1", "")}}); err != nil {
+		t.Fatal(err)
+	}
+	deps, _ := f.ListDependencies(ctx, RepoID("homelab"))
+	deps[0].Labels[LabelAcknowledged] = "true"
+	if err := f.PutDependency(ctx, &deps[0]); err != nil {
+		t.Fatal(err)
+	}
+	// The latest version moves: the reference is rewritten, and the ack must ride along.
+	if err := w.Repo(ctx, scan.RepoScan{Repo: "homelab", Results: []scan.Result{res("a", "1.0", "1.2", "")}}); err != nil {
+		t.Fatal(err)
+	}
+	deps, _ = f.ListDependencies(ctx, RepoID("homelab"))
+	if !Acked(deps[0]) {
+		t.Errorf("ack label wiped by the rescan: labels = %+v", deps[0].Labels)
 	}
 }

@@ -18,10 +18,10 @@ func TestKubeBackendRoundTrip(t *testing.T) {
 	ctx := context.Background()
 	k := Kube{Client: client, Namespace: "ns"}
 	w := Writer{Backend: k, History: 3}
-	if err := w.Repo(ctx, "homelab", []scan.Result{res("a", "1.0", "1.1", ""), res("b", "2.0", "", "")}, nil); err != nil {
+	if err := w.Repo(ctx, scan.RepoScan{Repo: "homelab", Results: []scan.Result{res("a", "1.0", "1.1", ""), res("b", "2.0", "", "")}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := w.Repo(ctx, "homelab", []scan.Result{res("a", "1.0", "1.1", "")}, nil); err != nil {
+	if err := w.Repo(ctx, scan.RepoScan{Repo: "homelab", Results: []scan.Result{res("a", "1.0", "1.1", "")}}); err != nil {
 		t.Fatal(err)
 	}
 	deps, err := k.ListDependencies(ctx, RepoID("homelab"))

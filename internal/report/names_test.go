@@ -6,8 +6,7 @@ import (
 	"github.com/yuriy-kovalchuk/yk-update-checker/internal/scan"
 )
 
-// TestDigestPinsAreSeparateReferences covers the case of two references that differ
-// only by the digest they pin: they are two references and must get two reports.
+// TestDigestPinsAreSeparateReferences covers two references differing only by digest pin: they are two references and must get two reports.
 func TestDigestPinsAreSeparateReferences(t *testing.T) {
 	following := scan.Result{Source: "homelab", Type: "image", Path: "apps/web/deployment.yaml",
 		Chart: "Deployment/web", Dependency: "index.example/app", CurrentVersion: "1.0.0"}

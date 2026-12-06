@@ -4,6 +4,7 @@ package dashboard
 import (
 	"embed"
 	"errors"
+	"fmt"
 	"io/fs"
 	"log/slog"
 	"net/http"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/yuriy-kovalchuk/yk-update-checker/internal/errkind"
+	"github.com/yuriy-kovalchuk/yk-update-checker/internal/extractor"
 	"github.com/yuriy-kovalchuk/yk-update-checker/internal/middleware"
 	"github.com/yuriy-kovalchuk/yk-update-checker/internal/report"
 	"github.com/yuriy-kovalchuk/yk-update-checker/internal/trigger"
@@ -47,6 +49,7 @@ func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
 	mux.Handle("GET /api/results", cached("no-store", http.HandlerFunc(h.results)))
 	mux.Handle("GET /api/status", cached("no-store", http.HandlerFunc(h.status)))
 	mux.HandleFunc("POST /api/scan/trigger", h.trigger)
+	mux.Handle("GET /badge.svg", cached("public, max-age=60", http.HandlerFunc(h.badge)))
 	if h.Metrics != nil {
 		mux.Handle("GET /metrics", h.Metrics)
 	}
@@ -65,11 +68,17 @@ func cached(cacheControl string, next http.Handler) http.Handler {
 	})
 }
 
+// resultView is one /api/results row: the stored status plus what only the CR's metadata knows.
+type resultView struct {
+	report.DepStatus
+	Acked bool `json:"acked,omitempty"`
+}
+
 func (h *Handler) results(w http.ResponseWriter, _ *http.Request) {
 	deps := h.Snapshot().Deps
-	out := make([]report.DepStatus, len(deps))
+	out := make([]resultView, len(deps))
 	for i, d := range deps {
-		out[i] = d.Status
+		out[i] = resultView{DepStatus: d.Status, Acked: report.Acked(d)}
 	}
 	middleware.WriteJSON(w, http.StatusOK, out)
 }
@@ -81,16 +90,24 @@ type FailedRepo struct {
 	Message string       `json:"message"`
 }
 
+// RepoSkipped is a repository's recorded skips: references the scan saw but no registry can answer for.
+type RepoSkipped struct {
+	Repo    string                 `json:"repo"`
+	Skipped []extractor.SkippedRef `json:"skipped"`
+}
+
 // Status is what the UI polls.
 type Status struct {
-	Scanning         bool         `json:"scanning"`
-	TriggerAvailable bool         `json:"trigger_available"`
-	LastScanAt       *time.Time   `json:"last_scan_at,omitempty"`
-	ResultCount      int          `json:"result_count"`
-	LastError        string       `json:"last_error,omitempty"`
-	LastErrorKind    errkind.Kind `json:"last_error_kind,omitempty"`
-	RepoErrors       []FailedRepo `json:"repo_errors,omitempty"`
-	Version          string       `json:"version"`
+	Scanning         bool          `json:"scanning"`
+	TriggerAvailable bool          `json:"trigger_available"`
+	LastScanAt       *time.Time    `json:"last_scan_at,omitempty"`
+	LastSuccessAt    *time.Time    `json:"last_success_at,omitempty"`
+	ResultCount      int           `json:"result_count"`
+	LastError        string        `json:"last_error,omitempty"`
+	LastErrorKind    errkind.Kind  `json:"last_error_kind,omitempty"`
+	RepoErrors       []FailedRepo  `json:"repo_errors,omitempty"`
+	RepoSkipped      []RepoSkipped `json:"repo_skipped,omitempty"`
+	Version          string        `json:"version"`
 }
 
 func (h *Handler) status(w http.ResponseWriter, r *http.Request) {
@@ -106,6 +123,10 @@ func (h *Handler) status(w http.ResponseWriter, r *http.Request) {
 		if t := rs.Status.LastScanTime.Time; st.LastScanAt == nil || t.After(*st.LastScanAt) {
 			st.LastScanAt = &t
 		}
+		// last_success_at is the latest successful run, matching update_checker_last_scan_time.
+		if t := rs.Status.LastSuccessTime; t != nil && (st.LastSuccessAt == nil || t.After(*st.LastSuccessAt)) {
+			st.LastSuccessAt = &t.Time
+		}
 		if e := rs.Status.Error; e != nil {
 			st.RepoErrors = append(st.RepoErrors, FailedRepo{Repo: rs.Status.Repo, Kind: e.Kind, Message: e.Message})
 			msgs = append(msgs, "repo "+rs.Status.Repo+": "+e.Message)
@@ -113,9 +134,53 @@ func (h *Handler) status(w http.ResponseWriter, r *http.Request) {
 				st.LastErrorKind = e.Kind
 			}
 		}
+		if len(rs.Status.Skipped) > 0 {
+			st.RepoSkipped = append(st.RepoSkipped, RepoSkipped{Repo: rs.Status.Repo, Skipped: rs.Status.Skipped})
+		}
 	}
 	st.LastError = strings.Join(msgs, "\n")
 	middleware.WriteJSON(w, http.StatusOK, st)
+}
+
+// badge tiers, shields-style: green when nothing is outdated, red when a major bump waits.
+const (
+	badgeGreen  = "#4c1"
+	badgeOrange = "#fe7d37"
+	badgeRed    = "#e05d44"
+)
+
+// badge answers GET /badge.svg with the outdated count as a static badge; only numbers reach it, never repository text.
+func (h *Handler) badge(w http.ResponseWriter, _ *http.Request) {
+	outdated, major := 0, false
+	for _, d := range h.Snapshot().Deps {
+		if d.Status.UpdateAvailable {
+			outdated++
+			major = major || d.Status.Scope == "major"
+		}
+	}
+	color := badgeGreen
+	switch {
+	case major:
+		color = badgeRed
+	case outdated > 0:
+		color = badgeOrange
+	}
+	w.Header().Set("Content-Type", "image/svg+xml")
+	_, _ = fmt.Fprint(w, badgeSVG(outdated, color))
+}
+
+// badgeSVG is the whole document: a fixed-width static badge whose value segment carries the tier colour.
+func badgeSVG(count int, color string) string {
+	return fmt.Sprintf(`<svg xmlns="http://www.w3.org/2000/svg" width="100" height="20" role="img" aria-label="%d outdated">
+<title>%d outdated</title>
+<rect width="100" height="20" rx="3" fill="#4d4d4d"/>
+<rect x="64" width="36" height="20" rx="3" fill="%s"/>
+<rect x="64" width="4" height="20" fill="%s"/>
+<g fill="#fff" text-anchor="middle" font-family="DejaVu Sans,Verdana,Geneva,sans-serif" font-size="11">
+<text x="32" y="14">outdated</text>
+<text x="82" y="14">%d</text>
+</g>
+</svg>`, count, count, color, color, count)
 }
 
 func (h *Handler) trigger(w http.ResponseWriter, r *http.Request) {

@@ -28,7 +28,7 @@ spec:
 
 func TestExtractInlineRepoURL(t *testing.T) {
 	f := NewFluxCD()
-	_, refs, err := f.Extract(NewFile("release.yaml", []byte(inlineRelease)))
+	_, refs, _, err := f.Extract(NewFile("release.yaml", []byte(inlineRelease)))
 	if err != nil {
 		t.Fatalf("Extract: %v", err)
 	}
@@ -48,7 +48,7 @@ func TestExtractContinuesPastMalformedDocument(t *testing.T) {
 	content := fluxHelmChart + "---\n" + inlineRelease
 
 	f := NewFluxCD()
-	_, refs, err := f.Extract(NewFile("mixed.yaml", []byte(content)))
+	_, refs, _, err := f.Extract(NewFile("mixed.yaml", []byte(content)))
 	if err != nil {
 		t.Fatalf("Extract: %v", err)
 	}
@@ -84,7 +84,7 @@ spec:
 	if err := f.PrepareFile(NewFile("sources.yaml", []byte(sources))); err != nil {
 		t.Fatalf("PrepareFile: %v", err)
 	}
-	_, refs, err := f.Extract(NewFile("release.yaml", []byte(release)))
+	_, refs, _, err := f.Extract(NewFile("release.yaml", []byte(release)))
 	if err != nil {
 		t.Fatalf("Extract: %v", err)
 	}
@@ -142,7 +142,7 @@ spec:
 	if err := f.PrepareFile(NewFile("sources.yaml", []byte(sources))); err != nil {
 		t.Fatal(err)
 	}
-	_, refs, err := f.Extract(NewFile("releases.yaml", []byte(releases)))
+	_, refs, _, err := f.Extract(NewFile("releases.yaml", []byte(releases)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -190,8 +190,63 @@ spec:
 	if err := f.PrepareFile(NewFile("sources.yaml", []byte(sources))); err != nil {
 		t.Fatal(err)
 	}
-	_, refs, _ := f.Extract(NewFile("release.yaml", []byte(release)))
+	_, refs, _, _ := f.Extract(NewFile("release.yaml", []byte(release)))
 	if len(refs) != 1 || refs[0].Repository != "team.example/charts" {
 		t.Errorf("refs = %+v, want the team-namespace source", refs)
+	}
+}
+
+// TestFluxcdRecordsSkips: HelmReleases no registry can answer — an unsupported source kind, a source that is not in the scanned files, an unpinned chart — are recorded, not dropped.
+func TestFluxcdRecordsSkips(t *testing.T) {
+	const releases = `apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: gitops-app
+spec:
+  chart:
+    spec:
+      sourceRef:
+        kind: GitRepository
+        name: apps
+---
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: oci-app
+spec:
+  chartRef:
+    kind: OCIRepository
+    name: absent
+---
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: loose
+spec:
+  chart:
+    spec:
+      chart: podinfo
+      repoURL: https://charts.example.com
+`
+	f := NewFluxCD()
+	_, refs, skipped, err := f.Extract(NewFile("releases.yaml", []byte(releases)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(refs) != 0 {
+		t.Errorf("refs = %+v, want none", refs)
+	}
+	want := []SkippedRef{
+		{Name: "gitops-app", Reason: "sourceRef kind GitRepository is not supported"},
+		{Name: "oci-app", Reason: "chartRef source is not in the scanned files"},
+		{Name: "loose", Reason: "chart or version is not pinned"},
+	}
+	if len(skipped) != len(want) {
+		t.Fatalf("skipped = %+v, want %+v", skipped, want)
+	}
+	for i, w := range want {
+		if skipped[i] != w {
+			t.Errorf("skipped[%d] = %+v, want %+v", i, skipped[i], w)
+		}
 	}
 }

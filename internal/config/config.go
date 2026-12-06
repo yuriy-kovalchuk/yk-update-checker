@@ -6,7 +6,6 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -137,24 +136,6 @@ func Load(path string) (*Config, error) {
 	return &cfg, nil
 }
 
-// checkBooleans names the switch it rejects, which yaml type errors do not.
-func checkBooleans(doc *yaml.Node) error {
-	root := documentMapping(doc)
-	if root == nil {
-		return nil
-	}
-	for _, key := range []string{"check_images", "check_dockerfiles", "verify_image_tags"} {
-		v := child(root, key)
-		if v == nil || v.Tag == "!!null" {
-			continue
-		}
-		if v.Kind != yaml.ScalarNode || v.Tag != "!!bool" {
-			return fmt.Errorf("config: %s must be true or false, got %v", key, v.Value)
-		}
-	}
-	return nil
-}
-
 // validateRepos checks every repo entry and normalises it in place.
 func (c *Config) validateRepos() error {
 	if len(c.Repos) == 0 {
@@ -210,6 +191,14 @@ func (a *RepoAuth) validate(repo *Repo, scheme string) error {
 	if (a.Type == "token" || a.Type == "basic") && scheme != "https" {
 		return fmt.Errorf("config: repo %q auth.type %q sends an Authorization header, but %q is a %s location - the credential would travel unencrypted; use https, or drop the credential", repo.Name, a.Type, repo.URL, scheme)
 	}
+	// A credential file that cannot be read fails now, not as an anonymous clone on every fetch.
+	for _, f := range []struct{ what, path string }{{"token_file", a.TokenFile}, {"password_file", a.PasswordFile}, {"ssh_key_path", a.SSHKeyPath}} {
+		if f.path != "" {
+			if _, err := os.Stat(f.path); err != nil {
+				return fmt.Errorf("config: repo %q %s: %w", repo.Name, f.what, err)
+			}
+		}
+	}
 	return nil
 }
 
@@ -226,82 +215,6 @@ func (c *Config) ScanDeadline() (time.Duration, error) {
 		return 0, fmt.Errorf("config: scan_timeout must not be negative, got %s", d)
 	}
 	return d, nil
-}
-
-// yamlFieldNames lists the yaml keys a struct accepts, read from its tags so the list cannot drift away from the type that consumes them.
-func yamlFieldNames(v any) map[string]bool {
-	out := map[string]bool{}
-	t := reflect.TypeOf(v)
-	for i := 0; i < t.NumField(); i++ {
-		name := strings.Split(t.Field(i).Tag.Get("yaml"), ",")[0]
-		if name == "" || name == "-" {
-			name = strings.ToLower(t.Field(i).Name)
-		}
-		out[name] = true
-	}
-	return out
-}
-
-var (
-	configKeys = yamlFieldNames(Config{})
-	repoKeys   = yamlFieldNames(Repo{})
-	authKeys   = yamlFieldNames(RepoAuth{})
-)
-
-// unknownConfigKeys returns the keys in a config document that this build does not read, as paths (repos[0].auth.existingSecret).
-func unknownConfigKeys(doc *yaml.Node) []string {
-	root := documentMapping(doc)
-	if root == nil {
-		return nil
-	}
-	var unknown []string
-	add := func(path string) { unknown = append(unknown, path) }
-	scanKeys(root, configKeys, "", add)
-	if repos := child(root, "repos"); repos != nil && repos.Kind == yaml.SequenceNode {
-		for i, item := range repos.Content {
-			if item.Kind != yaml.MappingNode {
-				continue
-			}
-			prefix := fmt.Sprintf("repos[%d]", i)
-			scanKeys(item, repoKeys, prefix, add)
-			if auth := child(item, "auth"); auth != nil && auth.Kind == yaml.MappingNode {
-				scanKeys(auth, authKeys, prefix+".auth", add)
-			}
-		}
-	}
-	return unknown
-}
-
-// documentMapping returns the top-level mapping of a parsed document, or nil.
-func documentMapping(doc *yaml.Node) *yaml.Node {
-	if doc.Kind != yaml.DocumentNode || len(doc.Content) == 0 || doc.Content[0].Kind != yaml.MappingNode {
-		return nil
-	}
-	return doc.Content[0]
-}
-
-// scanKeys reports every key of a mapping node that known does not contain.
-func scanKeys(n *yaml.Node, known map[string]bool, prefix string, add func(string)) {
-	for i := 0; i+1 < len(n.Content); i += 2 {
-		key := n.Content[i].Value
-		if !known[key] {
-			if prefix == "" {
-				add(key)
-			} else {
-				add(prefix + "." + key)
-			}
-		}
-	}
-}
-
-// child returns the value node for key in a mapping node, or nil.
-func child(n *yaml.Node, key string) *yaml.Node {
-	for i := 0; i+1 < len(n.Content); i += 2 {
-		if n.Content[i].Value == key {
-			return n.Content[i+1]
-		}
-	}
-	return nil
 }
 
 // maxRepoDirLen bounds a repo's derived checkout directory name.
@@ -329,33 +242,6 @@ func classifyRepoURL(u string) (string, error) {
 		return "", fmt.Errorf("config: repo URL %q carries credentials in the URL — use the repo's auth block (type + token_file / password_file), which keeps them out of the config file, the argv, .git/config and the log", u)
 	}
 	return scheme, nil
-}
-
-// userinfo splits the user[:password] that a URL or scp-style location puts before the host.
-func userinfo(u string) (user, pass string, found bool) {
-	rest := u
-	if i := strings.Index(u, "://"); i >= 0 {
-		rest = u[i+3:]
-	}
-	authority := rest
-	if j := strings.IndexByte(authority, '/'); j >= 0 {
-		authority = authority[:j]
-	}
-	// scp-style locations end in ":path", which is part of the URL, not a login.
-	if !strings.Contains(u, "://") {
-		if k := strings.LastIndexByte(authority, ':'); k > strings.LastIndexByte(authority, '@') {
-			authority = authority[:k]
-		}
-	}
-	at := strings.LastIndexByte(authority, '@')
-	if at < 0 {
-		return "", "", false
-	}
-	user = authority[:at]
-	if c := strings.IndexByte(user, ':'); c >= 0 {
-		return user[:c], user[c+1:], true
-	}
-	return user, "", true
 }
 
 // SafeName maps a repo name to a filesystem-safe directory name.

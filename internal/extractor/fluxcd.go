@@ -135,15 +135,18 @@ func (f *FluxCD) PrepareFile(file *File) error {
 }
 
 // Extract returns chart refs from all HelmRelease documents in content via three patterns: inline repoURL, sourceRef→HelmRepository, chartRef→OCIRepository.
-func (f *FluxCD) Extract(file *File) (string, []Ref, error) {
+func (f *FluxCD) Extract(file *File) (string, []Ref, []SkippedRef, error) {
 	var all []Ref
+	var skipped []SkippedRef
 	for _, hr := range decodeAll[helmReleaseResource](file) {
 		if hr.Metadata.Name == "" {
 			continue // not a HelmRelease (or an empty document)
 		}
-		all = append(all, f.refsFromRelease(hr)...)
+		refs, s := f.refsFromRelease(hr)
+		all = append(all, refs...)
+		skipped = append(skipped, s...)
 	}
-	return "", all, nil
+	return "", all, skipped, nil
 }
 
 // source resolves a release's cross-namespace reference among the sources collected during Prepare; the namespace defaults to the release's own.
@@ -161,17 +164,23 @@ func (f *FluxCD) source(store map[string]repoEntry, ref *crossNamespaceRef, rele
 	return entry, ok
 }
 
-// refsFromRelease extracts Refs from a single HelmRelease document.
-func (f *FluxCD) refsFromRelease(hr helmReleaseResource) []Ref {
+// refsFromRelease extracts the Ref a single HelmRelease document yields, or the one reason it cannot be answered.
+func (f *FluxCD) refsFromRelease(hr helmReleaseResource) ([]Ref, []SkippedRef) {
 	releaseName := hr.Metadata.Name
+	skip := func(reason string) ([]Ref, []SkippedRef) {
+		return nil, []SkippedRef{{Name: releaseName, Reason: reason}}
+	}
 
 	// Pattern 3: chartRef → OCIRepository
 	if cr := hr.Spec.ChartRef; cr != nil && cr.Kind == "OCIRepository" {
 		entry, ok := f.source(f.oci, cr, hr.Metadata.Namespace)
 		if !ok {
-			return nil
+			return skip("chartRef source is not in the scanned files")
 		}
-		return releaseRef(releaseName, entry.chartName, entry.version, entry)
+		if refs := releaseRef(releaseName, entry.chartName, entry.version, entry); refs != nil {
+			return refs, nil
+		}
+		return skip("chart or version is not pinned")
 	}
 
 	cs := hr.Spec.Chart.Spec
@@ -180,17 +189,29 @@ func (f *FluxCD) refsFromRelease(hr helmReleaseResource) []Ref {
 	if sr := cs.SourceRef; sr != nil && sr.Kind == "HelmRepository" {
 		entry, ok := f.source(f.helm, sr, hr.Metadata.Namespace)
 		if !ok {
-			return nil
+			return skip("sourceRef source is not in the scanned files")
 		}
-		return releaseRef(releaseName, cs.Chart, cs.Version, entry)
+		if refs := releaseRef(releaseName, cs.Chart, cs.Version, entry); refs != nil {
+			return refs, nil
+		}
+		return skip("chart or version is not pinned")
 	}
 
 	// Pattern 1: inline repoURL
 	if cs.RepoURL == "" {
-		return nil
+		if sr := cs.SourceRef; sr != nil {
+			return skip("sourceRef kind " + sr.Kind + " is not supported")
+		}
+		if cr := hr.Spec.ChartRef; cr != nil {
+			return skip("chartRef kind " + cr.Kind + " is not supported")
+		}
+		return skip("no chart source")
 	}
 	protocol, repo := ParseProtocol(cs.RepoURL)
-	return releaseRef(releaseName, cs.Chart, cs.Version, repoEntry{protocol: protocol, repoURL: repo})
+	if refs := releaseRef(releaseName, cs.Chart, cs.Version, repoEntry{protocol: protocol, repoURL: repo}); refs != nil {
+		return refs, nil
+	}
+	return skip("chart or version is not pinned")
 }
 
 // releaseRef is the one Ref a HelmRelease yields, or none when the chart or its version is unknown (a digest-only OCIRepository, an unpinned chart).

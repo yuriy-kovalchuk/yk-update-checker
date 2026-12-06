@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/yuriy-kovalchuk/yk-update-checker/internal/errkind"
+	"github.com/yuriy-kovalchuk/yk-update-checker/internal/extractor"
 	"github.com/yuriy-kovalchuk/yk-update-checker/internal/report"
 	"github.com/yuriy-kovalchuk/yk-update-checker/internal/scan"
 	"github.com/yuriy-kovalchuk/yk-update-checker/internal/trigger"
@@ -82,7 +83,13 @@ func TestStaticAssetsServed(t *testing.T) {
 		path        string
 		contentType string
 	}{
-		{"/assets/app.css", "text/css"},
+		{"/assets/tokens.css", "text/css"},
+		{"/assets/icons.css", "text/css"},
+		{"/assets/layout.css", "text/css"},
+		{"/assets/controls.css", "text/css"},
+		{"/assets/data.css", "text/css"},
+		{"/assets/responsive.css", "text/css"},
+		{"/badge.svg", "image/svg+xml"},
 		{"/assets/app.js", "text/javascript"},
 		{"/assets/theme.js", "text/javascript"},
 		{"/assets/icons/search.svg", "image/svg+xml"},
@@ -113,11 +120,11 @@ func TestStaticAssetsServed(t *testing.T) {
 			continue
 		}
 
-		if tc.path == "/assets/app.css" {
+		if strings.HasPrefix(tc.path, "/assets/") && strings.HasSuffix(tc.path, ".css") {
 			ui := httptest.NewRecorder()
 			mux.ServeHTTP(ui, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/", nil))
-			if !strings.Contains(ui.Body.String(), `href="/assets/app.css"`) {
-				t.Error("embedded UI does not link /assets/app.css")
+			if !strings.Contains(ui.Body.String(), `href="`+tc.path+`"`) {
+				t.Errorf("embedded UI does not link %s", tc.path)
 			}
 		}
 	}
@@ -145,9 +152,10 @@ func TestResultsEmptyIsJSONArray(t *testing.T) {
 
 func TestStatusSummarizesRepositories(t *testing.T) {
 	older, newer := metav1.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), metav1.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC)
+	success := metav1.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
 	snap := report.Snapshot{
 		Repos: []report.RepositoryScan{
-			{Status: report.RepoStatus{Repo: "ok", LastScanTime: older, Phase: report.PhaseSucceeded}},
+			{Status: report.RepoStatus{Repo: "ok", LastScanTime: older, LastSuccessTime: &success, Phase: report.PhaseSucceeded}},
 			{Status: report.RepoStatus{Repo: "bad", LastScanTime: newer, Phase: report.PhaseFailed,
 				Error: &report.ErrorInfo{Kind: errkind.Auth, Message: "denied"}}},
 		},
@@ -159,6 +167,10 @@ func TestStatusSummarizesRepositories(t *testing.T) {
 	}
 	if !got.Scanning || !got.TriggerAvailable || got.ResultCount != 3 || got.LastScanAt == nil || !got.LastScanAt.Equal(newer.Time) {
 		t.Errorf("status = %+v, want scanning, 3 results, last scan %v", got, newer)
+	}
+	// last_success_at is the latest successful run, not the latest attempt: the failing repo is newer but never succeeded.
+	if got.LastSuccessAt == nil || !got.LastSuccessAt.Equal(success.Time) {
+		t.Errorf("last_success_at = %v, want %v", got.LastSuccessAt, success)
 	}
 	if got.LastErrorKind != errkind.Auth || len(got.RepoErrors) != 1 || got.RepoErrors[0].Repo != "bad" {
 		t.Errorf("errors = %q %+v, want bad/auth", got.LastErrorKind, got.RepoErrors)
@@ -202,9 +214,91 @@ func TestDashboardShowsTheScanTime(t *testing.T) {
 	if !bytes.Contains(body, []byte("last_scan_at")) {
 		t.Error("renderLastScan does not use status.last_scan_at")
 	}
+	if !bytes.Contains(body, []byte("last_success_at")) {
+		t.Error("renderLastScan does not use status.last_success_at")
+	}
 	if bytes.Contains(body, []byte("checked_at")) {
 		t.Error("renderLastScan infers the scan time from a dependency's checked_at")
 	}
+}
+
+// TestStatusReportsSkippedRefs: the recorded skips reach the UI next to the errors, so a reference no registry can answer is visible.
+func TestStatusReportsSkippedRefs(t *testing.T) {
+	snap := report.Snapshot{
+		Repos: []report.RepositoryScan{
+			{Status: report.RepoStatus{Repo: "homelab", Phase: report.PhaseSucceeded,
+				Skipped: []extractor.SkippedRef{{Name: "common", Reason: "local or aliased repository, not a registry", Count: 2}}}},
+		},
+	}
+	var got Status
+	if err := json.Unmarshal(get(newTestMux(snap, fakeTrigger{}), http.MethodGet, "/api/status").Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got.RepoSkipped) != 1 || got.RepoSkipped[0].Repo != "homelab" {
+		t.Fatalf("repo_skipped = %+v, want homelab", got.RepoSkipped)
+	}
+	sk := got.RepoSkipped[0].Skipped
+	if len(sk) != 1 || sk[0].Name != "common" || sk[0].Count != 2 {
+		t.Errorf("skipped = %+v, want common ×2", sk)
+	}
+}
+
+// TestRepoViewShowsSkippedRefs: the repository view names the recorded skips instead of leaving them silent.
+func TestRepoViewShowsSkippedRefs(t *testing.T) {
+	js := readUI(t, "ui/app.js")
+	start := strings.Index(js, "function renderByRepository(rows)")
+	if start < 0 {
+		t.Fatal("renderByRepository not found in app.js")
+	}
+	body := js[start:]
+	end := strings.Index(body, "\n}")
+	if end < 0 {
+		t.Fatal("renderByRepository is not a function")
+	}
+	body = body[:end]
+	if !strings.Contains(body, "repoSkipped") || !strings.Contains(body, "repo-skipped") {
+		t.Error("renderByRepository does not surface status.repo_skipped")
+	}
+}
+
+// TestRepoCardsShowFailedScans: the repository view carries the rail's error dot, so a failed scan is visible where its repository is listed.
+func TestRepoCardsShowFailedScans(t *testing.T) {
+	js := readUI(t, "ui/app.js")
+	body := funcBody(t, js, "function renderByRepository(rows)")
+	if !strings.Contains(body, "repoError") || !strings.Contains(body, "fail-dot") {
+		t.Error("renderByRepository does not mark a repository whose latest scan failed")
+	}
+}
+
+// TestFiltersSurviveTheUrl: the hash carries the whole view state, so a filtered page can be shared; render writes it and hashchange restores it.
+func TestFiltersSurviveTheUrl(t *testing.T) {
+	js := readUI(t, "ui/app.js")
+	if !strings.Contains(funcBody(t, js, "function render()"), "syncHash()") {
+		t.Error("render does not write the view state into the URL")
+	}
+	if !strings.Contains(js, "applyHash(); render();") {
+		t.Error("hashchange does not restore the URL state")
+	}
+	for _, want := range []string{"view=", "cat=", "repo=", "scope=", "tile=", "q=", "dep="} {
+		if !strings.Contains(js, want) {
+			t.Errorf("the URL state does not carry %s", want)
+		}
+	}
+}
+
+// funcBody returns one top-level function's text, up to its closing brace.
+func funcBody(t *testing.T, js, signature string) string {
+	t.Helper()
+	start := strings.Index(js, signature)
+	if start < 0 {
+		t.Fatalf("%s not found in app.js", signature)
+	}
+	body := js[start:]
+	end := strings.Index(body, "\n}")
+	if end < 0 {
+		t.Fatalf("%s is not a function", signature)
+	}
+	return body[:end]
 }
 
 func TestTriggerResponses(t *testing.T) {
@@ -224,14 +318,13 @@ func TestTriggerResponses(t *testing.T) {
 	}
 }
 
-// TestThemeScriptRunsBeforeTheStylesheet: without it a dark preference paints white first, because
-// theme.js sets data-theme synchronously in <head> and app.js is deferred.
+// TestThemeScriptRunsBeforeTheStylesheet: a dark preference must not paint white first — theme.js sets data-theme synchronously in <head>.
 func TestThemeScriptRunsBeforeTheStylesheet(t *testing.T) {
 	html := readUI(t, "ui/index.html")
 	script := strings.Index(html, `src="/assets/theme.js"`)
-	style := strings.Index(html, `href="/assets/app.css"`)
+	style := strings.Index(html, `<link rel="stylesheet"`)
 	if script < 0 || style < 0 {
-		t.Fatal("index.html links neither /assets/theme.js nor /assets/app.css")
+		t.Fatal("index.html links neither /assets/theme.js nor a stylesheet")
 	}
 	if script > style {
 		t.Error("theme.js is linked after the stylesheet, so the first paint can use the wrong palette")
@@ -242,10 +335,9 @@ func TestThemeScriptRunsBeforeTheStylesheet(t *testing.T) {
 	}
 }
 
-// TestNoInlineScriptOrHandlers: the CSP is script-src 'self', so an inline handler is dropped
-// silently and the control just stops working.
+// TestNoInlineScriptOrHandlers: under script-src 'self' an inline handler is dropped silently and the control stops working.
 func TestNoInlineScriptOrHandlers(t *testing.T) {
-	for _, name := range []string{"ui/index.html", "ui/app.js", "ui/app.css"} {
+	for _, name := range []string{"ui/index.html", "ui/app.js", "ui/tokens.css", "ui/icons.css", "ui/layout.css", "ui/controls.css", "ui/data.css", "ui/responsive.css"} {
 		body := readUI(t, name)
 		for _, tag := range regexp.MustCompile(`<script[^>]*>`).FindAllString(body, -1) {
 			if !strings.Contains(tag, "src=") {
@@ -258,24 +350,21 @@ func TestNoInlineScriptOrHandlers(t *testing.T) {
 	}
 }
 
-// TestDashboardIconsResolve keeps every glyph the page draws resolvable: a name used in
-// index.html or app.js must have an .i-NAME rule in app.css pointing at an SVG that is
-// actually embedded, and no icon rule may be left undrawn.
+// TestDashboardIconsResolve keeps every glyph resolvable: each name used in the page or app.js maps to an .i-NAME rule over an embedded SVG, with no undrawn rules.
 func TestDashboardIconsResolve(t *testing.T) {
 	js := readUI(t, "ui/app.js")
 	html := readUI(t, "ui/index.html")
-	css := readUI(t, "ui/app.css")
+	css := readUI(t, "ui/icons.css")
 
 	defined := map[string]string{} // name -> mask target
 	for _, m := range regexp.MustCompile(`\.i-([a-z_]+)\s*{\s*--icon:\s*url\("(/assets/icons/[^"]+)"\)`).FindAllStringSubmatch(css, -1) {
 		defined[m[1]] = m[2]
 	}
 	if len(defined) < 10 {
-		t.Fatalf("app.css defines %d icons; expected the UI's glyph set", len(defined))
+		t.Fatalf("icons.css defines %d icons; expected the UI's glyph set", len(defined))
 	}
 
-	// A glyph is used wherever its name appears in the page markup, or quoted in
-	// app.js (an ic() argument, a KIND_ICON value, the row caret).
+	// A glyph is used wherever its name appears in the markup or is quoted in app.js (ic() argument, KIND_ICON value, caret).
 	used := map[string]bool{}
 	for _, m := range regexp.MustCompile(`\bi-([a-z_]+)`).FindAllStringSubmatch(html, -1) {
 		used[m[1]] = true
@@ -289,7 +378,7 @@ func TestDashboardIconsResolve(t *testing.T) {
 	for name := range used {
 		target, ok := defined[name]
 		if !ok {
-			t.Errorf("the page draws icon %q, which app.css does not define", name)
+			t.Errorf("the page draws icon %q, which icons.css does not define", name)
 			continue
 		}
 		if _, err := fs.Stat(uiFS, "ui"+strings.TrimPrefix(target, "/assets")); err != nil {
@@ -298,14 +387,14 @@ func TestDashboardIconsResolve(t *testing.T) {
 	}
 	for name := range defined {
 		if !used[name] {
-			t.Errorf("app.css defines .i-%s, which nothing draws", name)
+			t.Errorf("icons.css defines .i-%s, which nothing draws", name)
 		}
 	}
 
 	// The kind logos join the icon system as .logo-NAME masks; each CATS entry must resolve to one.
 	for _, m := range regexp.MustCompile(`logo:\s*'([a-z0-9]+)\.svg'`).FindAllStringSubmatch(js, -1) {
 		if !strings.Contains(css, ".logo-"+m[1]+" {") {
-			t.Errorf("CATS names the logo %s.svg, which app.css does not mask", m[1])
+			t.Errorf("CATS names the logo %s.svg, which icons.css does not mask", m[1])
 		}
 	}
 	for _, m := range regexp.MustCompile(`\.logo-([a-z0-9]+)\s*{\s*--icon:\s*url\("(/assets/logos/[^"]+)"\)`).FindAllStringSubmatch(css, -1) {
@@ -324,37 +413,47 @@ func readUI(t *testing.T, name string) string {
 	return string(b)
 }
 
-// TestSummaryFiguresMatchTheTileFilters: the state chips offer one chip per filter in app.js's
-// TILES table, and a chip carries the key both the click handler and the counts read from it.
+// TestSummaryFiguresMatchTheTileFilters: CHIPS and TILES must name exactly the same filters — a chip's key is read by both the click handler and the counts.
 func TestSummaryFiguresMatchTheTileFilters(t *testing.T) {
 	html := readUI(t, "ui/index.html")
 	js := readUI(t, "ui/app.js")
 
-	start := strings.Index(js, "const TILES = {")
-	if start < 0 {
-		t.Fatal("TILES table not found in app.js")
+	if !strings.Contains(html, `id="stats"`) {
+		t.Fatal("index.html has no chip container for app.js to draw into")
 	}
-	table := js[start:]
-	table = table[:strings.Index(table, "};")]
+	if !strings.Contains(js, `data-tile="${c.key}"`) {
+		t.Fatal("renderChips does not draw the chip's data-tile attribute")
+	}
 
-	filters := 0
+	tiles := map[string]bool{}
+	table := js[strings.Index(js, "const TILES = {"):]
+	table = table[:strings.Index(table, "};")]
 	for _, line := range strings.Split(table, "\n") {
 		key, _, found := strings.Cut(strings.TrimSpace(line), ":")
 		if found && regexp.MustCompile(`^[a-z]+$`).MatchString(key) {
-			filters++
-			if !strings.Contains(html, `data-tile="`+key+`"`) {
-				t.Errorf("index.html has no state chip for the %q filter", key)
-			}
+			tiles[key] = true
 		}
 	}
-	if filters < 2 {
-		t.Fatalf("TILES holds %d filters; expected the summary's set", filters)
+	if len(tiles) < 2 {
+		t.Fatalf("TILES holds %d filters; expected the summary's set", len(tiles))
 	}
-	for _, m := range regexp.MustCompile(`data-tile="([a-z]*)"`).FindAllStringSubmatch(html, -1) {
-		if m[1] == "" || strings.Contains(table, "\n  "+m[1]+": ") {
-			continue // an empty key would clear the filter instead of naming one
+
+	chips := map[string]bool{}
+	chipTable := js[strings.Index(js, "const CHIPS = ["):]
+	chipTable = chipTable[:strings.Index(chipTable, "];")]
+	for _, m := range regexp.MustCompile(`key: '([a-z]+)'`).FindAllStringSubmatch(chipTable, -1) {
+		chips[m[1]] = true
+	}
+
+	for key := range tiles {
+		if !chips[key] {
+			t.Errorf("TILES filters by %q, which CHIPS draws no chip for", key)
 		}
-		t.Errorf("index.html offers the %q chip, which TILES does not filter by", m[1])
+	}
+	for key := range chips {
+		if !tiles[key] {
+			t.Errorf("CHIPS draws the %q chip, which TILES does not filter by", key)
+		}
 	}
 }
 
@@ -377,8 +476,7 @@ func TestDashboardKnowsEveryErrorKind(t *testing.T) {
 	}
 }
 
-// TestDashboardElementsMatchThePage: app.js drives the page by element id, and one id index.html does not define is a
-// blank dashboard with nothing in the log to say why.
+// TestDashboardElementsMatchThePage: app.js drives the page by element id, and one id index.html does not define is a blank dashboard.
 func TestDashboardElementsMatchThePage(t *testing.T) {
 	js, html := readUI(t, "ui/app.js"), readUI(t, "ui/index.html")
 	asked := 0
@@ -390,5 +488,131 @@ func TestDashboardElementsMatchThePage(t *testing.T) {
 	}
 	if asked < 10 {
 		t.Fatalf("app.js asks for %d ids; expected the dashboard's set", asked)
+	}
+}
+
+// TestResultsCarryTheAckLabel: /api/results marks acknowledged references, so the UI can dim what the operator silenced.
+func TestResultsCarryTheAckLabel(t *testing.T) {
+	snap := report.Snapshot{Deps: []report.Dependency{
+		{ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{report.LabelAcknowledged: "true"}},
+			Status: report.DepStatus{Result: scan.Result{Source: "homelab", Dependency: "podinfo", CurrentVersion: "1.0.0", LatestVersion: "2.0.0", UpdateAvailable: true}}},
+	}}
+	var got []struct {
+		scan.Result
+		Acked bool `json:"acked"`
+	}
+	if err := json.Unmarshal(get(newTestMux(snap, fakeTrigger{}), http.MethodGet, "/api/results").Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || !got[0].Acked {
+		t.Errorf("results = %+v, want the acked flag", got)
+	}
+}
+
+// TestBadgeSVG: the badge is a numbers-only SVG whose tier colour says whether anything is outdated or a major waits.
+func TestBadgeSVG(t *testing.T) {
+	deps := func(scopes ...string) report.Snapshot {
+		var snap report.Snapshot
+		for _, s := range scopes {
+			snap.Deps = append(snap.Deps, report.Dependency{Status: report.DepStatus{Result: scan.Result{UpdateAvailable: true, Scope: s}}})
+		}
+		return snap
+	}
+	for _, tc := range []struct {
+		name  string
+		snap  report.Snapshot
+		count string
+		color string
+	}{
+		{"clean", report.Snapshot{}, ">0<", "#4c1"},
+		{"outdated", deps("patch", "minor"), ">2<", "#fe7d37"},
+		{"major waits", deps("patch", "major"), ">2<", "#e05d44"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := get(newTestMux(tc.snap, fakeTrigger{}), http.MethodGet, "/badge.svg")
+			if w.Code != http.StatusOK || !strings.HasPrefix(w.Header().Get("Content-Type"), "image/svg+xml") {
+				t.Fatalf("status %d, content-type %q", w.Code, w.Header().Get("Content-Type"))
+			}
+			body := w.Body.String()
+			if !strings.Contains(body, tc.count) || !strings.Contains(body, tc.color) {
+				t.Errorf("body = %s, want count %s and colour %s", body, tc.count, tc.color)
+			}
+		})
+	}
+}
+
+// TestBadgeIgnoresRepositoryText: only numbers reach the badge, so a hostile dependency name never lands in the document.
+func TestBadgeIgnoresRepositoryText(t *testing.T) {
+	snap := report.Snapshot{Deps: []report.Dependency{
+		{Status: report.DepStatus{Result: scan.Result{UpdateAvailable: true, Dependency: "</text><script>alert(1)</script>", Source: "homelab"}}},
+	}}
+	body := get(newTestMux(snap, fakeTrigger{}), http.MethodGet, "/badge.svg").Body.String()
+	if strings.Contains(body, "script") || strings.Contains(body, "homelab") {
+		t.Errorf("repository text reached the badge: %s", body)
+	}
+}
+
+// TestAckedRowsDim: an acknowledged reference dims its row, so silenced work is visible at a glance.
+func TestAckedRowsDim(t *testing.T) {
+	if !strings.Contains(readUI(t, "ui/app.js"), "is-acked") {
+		t.Error("app.js does not mark acknowledged rows")
+	}
+}
+
+// TestRowsCarryTheirActions: every row offers a copy-link button, and the keyboard walks the rows with j/k and Enter without stealing it from a focused summary.
+func TestRowsCarryTheirActions(t *testing.T) {
+	js := readUI(t, "ui/app.js")
+	if !strings.Contains(funcBody(t, js, "function rowHTML(g)"), "copy-link") {
+		t.Error("rowHTML has no copy-link action")
+	}
+	for _, want := range []string{"function moveCursor", "function enterCursor", "is-cursor"} {
+		if !strings.Contains(js, want) {
+			t.Errorf("app.js does not wire the keyboard cursor: %s missing", want)
+		}
+	}
+	if !strings.Contains(js, "/^(BUTTON|A|SUMMARY)$/") {
+		t.Error("Enter on a focused summary would toggle the details and the cursor row at once")
+	}
+}
+
+// TestSortPrefersOldestBehind: the toolbar offers the sort choice and the grouping honours the stored preference.
+func TestSortPrefersOldestBehind(t *testing.T) {
+	js, html := readUI(t, "ui/app.js"), readUI(t, "ui/index.html")
+	if !strings.Contains(html, `id="f-sort"`) {
+		t.Error("index.html has no sort control")
+	}
+	if !strings.Contains(js, "sortGroups") || !strings.Contains(js, "prefs.sort") {
+		t.Error("app.js does not sort by the stored preference")
+	}
+}
+
+// TestLongTablesKeepTheirHead: a table beyond STICKY_ROWS scrolls inside itself, so its header stays visible.
+func TestLongTablesKeepTheirHead(t *testing.T) {
+	js, css := readUI(t, "ui/app.js"), readUI(t, "ui/data.css")
+	if !strings.Contains(js, "is-long") || !strings.Contains(js, "STICKY_ROWS") {
+		t.Error("tableHTML does not mark long tables")
+	}
+	if !strings.Contains(css, "position: sticky") {
+		t.Error("data.css does not make the long table head sticky")
+	}
+}
+
+// TestDeepLinkScrollsToTheRow: a deep-linked dependency comes to the top of the view after the first render and after a hash change, clear of the sticky chrome.
+func TestDeepLinkScrollsToTheRow(t *testing.T) {
+	js, css := readUI(t, "ui/app.js"), readUI(t, "ui/data.css")
+	if !strings.Contains(js, "function revealOpen") {
+		t.Error("app.js has no revealOpen")
+	}
+	if !strings.Contains(js, "paintCursor('start')") {
+		t.Error("the deep-linked row is not scrolled to the start of the view")
+	}
+	if !strings.Contains(js, "applyHash(); render(); revealOpen();") {
+		t.Error("the hashchange listener does not reveal the deep-linked row")
+	}
+	if !strings.Contains(js, "await loadResults();\n  revealOpen();") {
+		t.Error("the first render does not reveal the deep-linked row")
+	}
+	if !strings.Contains(css, "scroll-margin-top") {
+		t.Error("rows do not clear the sticky app bar and table head when scrolled to")
 	}
 }

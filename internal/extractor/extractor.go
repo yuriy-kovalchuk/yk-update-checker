@@ -21,6 +21,16 @@ type Ref struct {
 	FinalStage bool
 }
 
+// SkippedRef is a reference the checker saw but no registry can answer for, recorded so a skip never reads as an absence.
+type SkippedRef struct {
+	// +kubebuilder:validation:MaxLength=255
+	Name string `json:"name"` // the reference as written
+	// +kubebuilder:validation:MaxLength=255
+	Reason string `json:"reason"`
+	// +kubebuilder:validation:Minimum=1
+	Count int `json:"count,omitempty"` // how many times this exact skip occurred
+}
+
 // File is one repository file handed to the extractors.
 type File struct {
 	Path    string
@@ -51,8 +61,16 @@ type Extractor interface {
 	Match(f *File) bool
 	// PrepareFile is called once per file during the pre-pass; use for cross-file reference resolution (e.g. FluxCD).
 	PrepareFile(f *File) error
-	// Extract returns the logical chart name of a file and its references.
-	Extract(f *File) (chartName string, refs []Ref, err error)
+	// Extract returns the logical chart name of a file, its references and the references no registry can answer.
+	Extract(f *File) (chartName string, refs []Ref, skipped []SkippedRef, err error)
+}
+
+// refSkipReason says why parseImageRef declined a reference: a template placeholder or a malformed string.
+func refSkipReason(s string) string {
+	if strings.Contains(s, "${") || strings.Contains(s, "{{") || strings.Contains(s, "$(") {
+		return "templated reference"
+	}
+	return "not a valid reference"
 }
 
 // IsScannable reports whether a file name is one any extractor reads, so the repository walk can skip everything else without opening it.

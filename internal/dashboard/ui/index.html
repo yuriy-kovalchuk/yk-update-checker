@@ -7,7 +7,12 @@
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <!-- Not deferred: it sets data-theme and data-rail before the stylesheet paints, so a dark choice never flashes light. -->
 <script src="/assets/theme.js"></script>
-<link rel="stylesheet" href="/assets/app.css">
+<link rel="stylesheet" href="/assets/tokens.css">
+<link rel="stylesheet" href="/assets/icons.css">
+<link rel="stylesheet" href="/assets/layout.css">
+<link rel="stylesheet" href="/assets/controls.css">
+<link rel="stylesheet" href="/assets/data.css">
+<link rel="stylesheet" href="/assets/responsive.css">
 <script src="/assets/app.js" defer></script>
 </head>
 <body>
@@ -52,6 +57,9 @@
     <button class="rail-item" type="button" data-view="category" aria-pressed="false">
       <span class="icon i-category"></span><span>By category</span>
     </button>
+    <button class="rail-item" type="button" data-view="repo" aria-pressed="false">
+      <span class="icon i-inventory"></span><span>By repository</span>
+    </button>
 
     <div class="group">Reference kind</div>
     <button class="rail-item" type="button" data-cat="" aria-pressed="true">
@@ -59,6 +67,10 @@
     </button>
     <!-- app.js fills the kind links from CATS; each carries its count of available updates. -->
     <div class="rail-kinds" id="kind-links"></div>
+
+    <!-- app.js fills this from the results: one link per repository, hidden until there are any. -->
+    <div class="group" id="repo-group" hidden>Repositories</div>
+    <div class="rail-kinds" id="repo-links"></div>
 
     <div class="group">Monitoring</div>
     <a class="rail-item" href="/metrics"><span class="icon i-timeline"></span><span>Metrics</span></a>
@@ -70,6 +82,7 @@
       <p class="sub">
         <span id="meta-scope">all repositories</span>
         <span class="meta-item"><span class="icon i-schedule"></span>last scan <b id="last-scan-text">never</b></span>
+        <span class="meta-item"><span class="icon i-check_circle"></span>last success <b id="last-success-text">never</b></span>
       </p>
       <div class="spacer"></div>
       <button class="btn" id="scan-btn" type="button" title="trigger a scan now (keyboard: r)" hidden>
@@ -86,33 +99,14 @@
         <input id="q" type="search" placeholder="Filter by name, workload or file" aria-label="Filter results" autocomplete="off" spellcheck="false">
         <kbd>/</kbd>
       </label>
-      <label class="filter"><span>Repository</span><select id="f-repo" data-default aria-label="repository"><option value="">all repos</option></select></label>
       <label class="filter"><span>Scope</span><select id="f-scope" data-default aria-label="update scope"><option value="">any scope</option><option value="major">major</option><option value="minor">minor</option><option value="patch">patch</option><option value="unknown">unknown</option></select></label>
+      <label class="filter"><span>Sort</span><select id="f-sort" data-default aria-label="sort"><option value="urgency">urgency</option><option value="age">oldest behind</option></select></label>
       <div class="spacer"></div>
       <span class="toolbar-count" id="shown-count" aria-live="polite"></span>
     </div>
 
-    <!-- Material filter chips: each count is a filter, and a chip with nothing to show hides. -->
-    <div class="chip-row" id="stats" role="group" aria-label="Filter by state">
-      <button class="chip is-update" type="button" data-tile="updates" aria-pressed="false" title="checks with a newer version">
-        <span class="icon i-update chip-icon"></span><span class="icon i-check chip-check"></span>Updates<span class="count" id="s-updates">0</span>
-      </button>
-      <button class="chip is-major" type="button" data-tile="major" aria-pressed="false" title="major version updates">
-        <span class="icon i-arrow_upward chip-icon"></span><span class="icon i-check chip-check"></span>Major<span class="count" id="s-major">0</span>
-      </button>
-      <button class="chip is-error" type="button" data-tile="errors" aria-pressed="false" title="lookups that failed">
-        <span class="icon i-error chip-icon"></span><span class="icon i-check chip-check"></span>Errors<span class="count" id="s-errors">0</span>
-      </button>
-      <button class="chip is-drift" type="button" data-tile="drift" aria-pressed="false" title="digest moved since the previous scan">
-        <span class="icon i-compare_arrows chip-icon"></span><span class="icon i-check chip-check"></span>Drift<span class="count" id="s-drift">0</span>
-      </button>
-      <button class="chip is-skipped" type="button" data-tile="skipped" aria-pressed="false" title="stray tags rejected by verification">
-        <span class="icon i-block chip-icon"></span><span class="icon i-check chip-check"></span>Skipped<span class="count" id="s-skipped">0</span>
-      </button>
-      <button class="chip is-ok" type="button" data-tile="current" aria-pressed="false" title="nothing to do">
-        <span class="icon i-done_all chip-icon"></span><span class="icon i-check chip-check"></span>Current<span class="count" id="s-current">0</span>
-      </button>
-    </div>
+    <!-- Material filter chips: app.js draws one per TILES filter from its CHIPS table. -->
+    <div class="chip-row" id="stats" role="group" aria-label="Filter by state"></div>
 
     <div id="tables"></div>
 

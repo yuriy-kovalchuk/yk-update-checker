@@ -329,6 +329,17 @@ func TestExporter_FailedAndSkippedPerReference(t *testing.T) {
 	}
 }
 
+// TestExporter_SameReferenceDifferentFailureKinds: refs differing only by pin share an identity label set; each failure kind must survive the dedup as its own series.
+func TestExporter_SameReferenceDifferentFailureKinds(t *testing.T) {
+	repo := &testRepo{results: []scan.Result{
+		{Source: "s", Type: "image", Dependency: "d", CurrentVersion: "1.0", CheckError: "403", CheckErrorKind: errkind.Auth},
+		{Source: "s", Type: "image", Dependency: "d", CurrentVersion: "2.0", CheckError: "404", CheckErrorKind: errkind.NotFound},
+	}}
+	body := scrape(t, Handler(repo.snap, nil))
+	mustContain(t, body, `dependency="d",error_kind="auth"`)
+	mustContain(t, body, `dependency="d",error_kind="not_found"`)
+}
+
 // TestExporter_FollowerIsSilent: only the leader exports result metrics, so each alert fires once.
 func TestExporter_FollowerIsSilent(t *testing.T) {
 	repo := &testRepo{results: []scan.Result{{Source: "s", Dependency: "d", UpdateAvailable: true}}, scannedAt: metav1.Now()}

@@ -46,24 +46,40 @@ func (k authFileKeychain) Resolve(target authn.Resource) (authn.Authenticator, e
 		return nil, fmt.Errorf("registry_auth_file is not a Docker config file: %w", err)
 	}
 	host := target.RegistryStr()
-	for key, a := range cfg.Auths {
+	match := pickAuthKey(cfg.Auths, host)
+	if match == "" {
+		return authn.Anonymous, nil
+	}
+	a := cfg.Auths[match]
+	user, pass := a.Username, a.Password
+	if a.Auth != "" && user == "" {
+		raw, err := base64.StdEncoding.DecodeString(a.Auth)
+		if err != nil {
+			return nil, fmt.Errorf("registry_auth_file: auth for %s is not base64: %w", match, err)
+		}
+		user, pass, _ = strings.Cut(string(raw), ":")
+	}
+	return authn.FromConfig(authn.AuthConfig{
+		Username: user, Password: pass,
+		IdentityToken: a.IdentityToken, RegistryToken: a.RegistryToken,
+	}), nil
+}
+
+// pickAuthKey chooses the auths key answering for host: the exact key first, then the sorted key, so a registry listed under several keys resolves the same way every time.
+func pickAuthKey(auths map[string]dockerAuth, host string) string {
+	var match string
+	for key := range auths {
 		if registryHost(key) != host {
 			continue
 		}
-		user, pass := a.Username, a.Password
-		if a.Auth != "" && user == "" {
-			raw, err := base64.StdEncoding.DecodeString(a.Auth)
-			if err != nil {
-				return nil, fmt.Errorf("registry_auth_file: auth for %s is not base64: %w", key, err)
-			}
-			user, pass, _ = strings.Cut(string(raw), ":")
+		if key == host {
+			return key
 		}
-		return authn.FromConfig(authn.AuthConfig{
-			Username: user, Password: pass,
-			IdentityToken: a.IdentityToken, RegistryToken: a.RegistryToken,
-		}), nil
+		if match == "" || key < match {
+			match = key
+		}
 	}
-	return authn.Anonymous, nil
+	return match
 }
 
 // registryHost turns a Docker config "auths" key into the host go-containerregistry reports.

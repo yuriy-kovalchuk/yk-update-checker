@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"slices"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -39,6 +40,9 @@ type ResultCollector struct {
 	skipped  *prometheus.Desc
 	lastScan *prometheus.Desc
 	repoFail *prometheus.Desc
+	scanDur  *prometheus.Desc
+	age      *prometheus.Desc
+	skipRefs *prometheus.Desc
 }
 
 // NewResultCollector creates a collector backed by the given repository.
@@ -69,6 +73,13 @@ func NewResultCollector(snapshot func() report.Snapshot, leading func() bool) *R
 		"Unix time of the most recent successful repository scan.", nil, nil)
 	c.repoFail = prometheus.NewDesc(prometheus.BuildFQName("", c.subsystem, "repository_scan_failed"),
 		"1 when the repository's latest scan failed, else 0.", []string{"source", "kind"}, nil)
+	c.scanDur = prometheus.NewDesc(prometheus.BuildFQName("", c.subsystem, "repository_scan_duration_seconds"),
+		"Seconds the repository's latest scan run took.", []string{"source"}, nil)
+	c.age = prometheus.NewDesc(prometheus.BuildFQName("", c.subsystem, "dependency_age_days"),
+		"Whole days since the reference was first found outdated; none when acknowledged or the age is unknown.",
+		append([]string{}, identityLabels...), nil)
+	c.skipRefs = prometheus.NewDesc(prometheus.BuildFQName("", c.subsystem, "references_skipped"),
+		"References the latest scan saw but no registry can answer, by why.", []string{"source", "reason"}, nil)
 	return c
 }
 
@@ -81,6 +92,9 @@ func (c *ResultCollector) Describe(ch chan<- *prometheus.Desc) {
 	ch <- c.skipped
 	ch <- c.lastScan
 	ch <- c.repoFail
+	ch <- c.scanDur
+	ch <- c.age
+	ch <- c.skipRefs
 }
 
 // Collect reads the latest scan results and reports them.
@@ -91,8 +105,10 @@ func (c *ResultCollector) Collect(ch chan<- prometheus.Metric) {
 	snap := c.snapshot()
 	c.collectRepos(ch, snap.Repos)
 	results := make([]scan.Result, len(snap.Deps))
+	acked := make([]bool, len(snap.Deps))
 	for i, d := range snap.Deps {
 		results[i] = d.Status.Result
+		acked[i] = report.Acked(d)
 	}
 
 	var (
@@ -100,13 +116,15 @@ func (c *ResultCollector) Collect(ch chan<- prometheus.Metric) {
 		seenDrift  = make(map[string]struct{}, len(results))
 		duplicates int
 		scanned    = make(map[string]int, len(results))
-		seenRef    = make(map[string]struct{}, len(results))
+		seenSkip   = make(map[string]struct{}, len(results))
+		seenFailed = make(map[string]struct{}, len(results))
+		seenAge    = make(map[string]struct{}, len(results))
 	)
 
-	for _, r := range results {
+	for i, r := range results {
 		scanned[bound(r.Source)+"\xff"+bound(r.Type)]++
 		id := identityValues(r)
-		c.collectIssues(ch, r, id, seenRef)
+		c.collectIssues(ch, r, id, seenSkip, seenFailed)
 
 		if r.DigestChanged {
 			key := strings.Join(id, "\xff")
@@ -117,6 +135,16 @@ func (c *ResultCollector) Collect(ch chan<- prometheus.Metric) {
 		}
 		if !r.UpdateAvailable {
 			continue
+		}
+		if acked[i] {
+			continue // the operator silenced this one: no series means no alert
+		}
+		if since := snap.Deps[i].Status.OutdatedSince; since != nil {
+			ageKey := strings.Join(id, "\xff")
+			if _, dup := seenAge[ageKey]; !dup {
+				seenAge[ageKey] = struct{}{}
+				ch <- prometheus.MustNewConstMetric(c.age, prometheus.GaugeValue, ageDays(since.Time), id...)
+			}
 		}
 
 		// A duplicate label set makes the registry reject the series, and one rejected series fails the whole scrape.
@@ -140,25 +168,31 @@ func (c *ResultCollector) Collect(ch chan<- prometheus.Metric) {
 	}
 }
 
-// collectIssues exports a reference's failed check and skipped tags, once per label set.
-func (c *ResultCollector) collectIssues(ch chan<- prometheus.Metric, r scan.Result, id []string, seen map[string]struct{}) {
+// collectIssues exports a reference's skipped tags and failed check, deduplicated by each metric's own label set.
+func (c *ResultCollector) collectIssues(ch chan<- prometheus.Metric, r scan.Result, id []string, seenSkip, seenFailed map[string]struct{}) {
 	key := strings.Join(id, "\xff")
-	if _, dup := seen[key]; dup || (r.CheckError == "" && len(r.Skipped) == 0) {
-		return
-	}
-	seen[key] = struct{}{}
-	if r.CheckError != "" {
-		ch <- prometheus.MustNewConstMetric(c.failed, prometheus.GaugeValue, 1, append(id, kindLabel(r.CheckErrorKind))...)
-	}
 	if len(r.Skipped) > 0 {
-		ch <- prometheus.MustNewConstMetric(c.skipped, prometheus.GaugeValue, float64(len(r.Skipped)), id...)
+		if _, dup := seenSkip[key]; !dup {
+			seenSkip[key] = struct{}{}
+			ch <- prometheus.MustNewConstMetric(c.skipped, prometheus.GaugeValue, float64(len(r.Skipped)), id...)
+		}
+	}
+	if r.CheckError != "" {
+		kind := kindLabel(r.CheckErrorKind)
+		fkey := key + "\xff" + kind
+		if _, dup := seenFailed[fkey]; !dup {
+			seenFailed[fkey] = struct{}{}
+			ch <- prometheus.MustNewConstMetric(c.failed, prometheus.GaugeValue, 1, append(id, kind)...)
+		}
 	}
 }
 
-// collectRepos exports the latest successful scan time and each repository's failure state.
+// collectRepos exports the latest successful scan time, each repository's failure state, its scan duration and its recorded skips.
 func (c *ResultCollector) collectRepos(ch chan<- prometheus.Metric, repos []report.RepositoryScan) {
 	var last float64
 	seen := map[string]struct{}{}
+	seenDur := map[string]struct{}{}
+	skipped := map[string]float64{}
 	for _, rs := range repos {
 		if t := rs.Status.LastSuccessTime; t != nil && float64(t.Unix()) > last {
 			last = float64(t.Unix())
@@ -169,15 +203,40 @@ func (c *ResultCollector) collectRepos(ch chan<- prometheus.Metric, repos []repo
 		}
 		source := bound(rs.Status.Repo)
 		key := source + "\xff" + kind
-		if _, dup := seen[key]; dup {
-			continue
+		if _, dup := seen[key]; !dup {
+			seen[key] = struct{}{}
+			ch <- prometheus.MustNewConstMetric(c.repoFail, prometheus.GaugeValue, failed, source, kind)
 		}
-		seen[key] = struct{}{}
-		ch <- prometheus.MustNewConstMetric(c.repoFail, prometheus.GaugeValue, failed, source, kind)
+		if rs.Status.DurationSeconds > 0 {
+			if _, dup := seenDur[source]; !dup {
+				seenDur[source] = struct{}{}
+				ch <- prometheus.MustNewConstMetric(c.scanDur, prometheus.GaugeValue, rs.Status.DurationSeconds, source)
+			}
+		}
+		for _, s := range rs.Status.Skipped {
+			count := s.Count
+			if count < 1 {
+				count = 1
+			}
+			skipped[source+"\xff"+bound(s.Reason)] += float64(count)
+		}
+	}
+	for compound, total := range skipped {
+		source, reason, _ := strings.Cut(compound, "\xff")
+		ch <- prometheus.MustNewConstMetric(c.skipRefs, prometheus.GaugeValue, total, source, reason)
 	}
 	if last > 0 {
 		ch <- prometheus.MustNewConstMetric(c.lastScan, prometheus.GaugeValue, last)
 	}
+}
+
+// ageDays is the whole days since a timestamp, the same number the UI's badge shows; a future clock never goes negative.
+func ageDays(t time.Time) float64 {
+	d := int64(time.Since(t).Hours() / 24)
+	if d < 0 {
+		return 0
+	}
+	return float64(d)
 }
 
 // kindLabel keeps the kind label within errkind's vocabulary: a report is cluster input anyone can edit.

@@ -1,7 +1,8 @@
 {{- $stale := .Values.metrics.prometheusRule.staleScan }}
 {{- $scan := .Values.metrics.prometheusRule.scanFailed }}
 {{- $drift := .Values.metrics.prometheusRule.digestDrift }}
-{{- if and .Values.metrics.prometheusRule.enabled (or .Values.metrics.prometheusRule.rules $stale.enabled $scan.enabled $drift.enabled) }}
+{{- $age := .Values.metrics.prometheusRule.outdatedAge }}
+{{- if and .Values.metrics.prometheusRule.enabled (or .Values.metrics.prometheusRule.rules $stale.enabled $scan.enabled $drift.enabled $age.enabled) }}
 apiVersion: monitoring.coreos.com/v1
 kind: PrometheusRule
 metadata:
@@ -76,5 +77,21 @@ spec:
             description: >-
               The tag or digest this reference points at now resolves to a different image than in
               the previous scan. Nothing about the manifest changed - re-check who published it.
+        {{- end }}
+        {{- if $age.enabled }}
+        # Acked references carry no age series, so this fires only for work nobody has silenced.
+        - alert: UpdateCheckerDependencyOutdatedLong
+          expr: 'update_checker_dependency_age_days > {{ $age.days }}'
+          for: 5m
+          labels:
+            severity: {{ $age.severity }}
+          annotations:
+            summary: >-
+              {{ "{{" }} $labels.source {{ "}}" }}:
+              {{ "{{" }} $labels.chart {{ "}}" }}/{{ "{{" }} $labels.dependency {{ "}}" }}
+              outdated for over {{ $age.days }} days
+            description: >-
+              Outdated for over {{ $age.days }} days in source {{ "{{" }} $labels.source {{ "}}" }} -
+              acknowledge it with the updatechecker.yuriykovalchuk.dev/acknowledged label if it is on purpose.
         {{- end }}
 {{- end }}

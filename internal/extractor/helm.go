@@ -37,27 +37,38 @@ func (*HelmChart) PrepareFile(*File) error {
 	return nil // HelmChart doesn't need cross-file preparation
 }
 
-// Extract parses a Chart.yaml and returns its name and dependency chart refs.
-func (*HelmChart) Extract(f *File) (string, []Ref, error) {
+// Extract parses a Chart.yaml and returns its name, its dependency chart refs and the dependencies no registry can answer.
+func (*HelmChart) Extract(f *File) (string, []Ref, []SkippedRef, error) {
 	var chart chartManifest
 	if err := yaml.Unmarshal(f.Content, &chart); err != nil {
-		return "", nil, err
+		return "", nil, nil, err
 	}
 
 	refs := make([]Ref, 0, len(chart.Dependencies))
+	var skipped []SkippedRef
 	for _, d := range chart.Dependencies {
-		if d.Repository == "" || d.Name == "" || d.Version == "" || !remoteChartRepository(d.Repository) {
-			continue
+		name := d.Name
+		if name == "" {
+			name = d.Repository
 		}
-		protocol, repo := ParseProtocol(d.Repository)
-		refs = append(refs, Ref{
-			Name:           d.Name,
-			Protocol:       protocol,
-			Repository:     repo,
-			CurrentVersion: d.Version,
-		})
+		switch {
+		case d.Repository == "":
+			skipped = append(skipped, SkippedRef{Name: name, Reason: "dependency has no repository"})
+		case !remoteChartRepository(d.Repository):
+			skipped = append(skipped, SkippedRef{Name: name, Reason: "local or aliased repository, not a registry"})
+		case d.Name == "" || d.Version == "":
+			skipped = append(skipped, SkippedRef{Name: name, Reason: "dependency has no name or version"})
+		default:
+			protocol, repo := ParseProtocol(d.Repository)
+			refs = append(refs, Ref{
+				Name:           d.Name,
+				Protocol:       protocol,
+				Repository:     repo,
+				CurrentVersion: d.Version,
+			})
+		}
 	}
-	return chart.Name, refs, nil
+	return chart.Name, refs, skipped, nil
 }
 
 // remoteChartRepository reports whether a dependency's repository is something a registry can answer for.
