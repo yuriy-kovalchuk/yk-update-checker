@@ -4,7 +4,7 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.4.6] - 2026-12-06
 
 ### Added
 - **Skipped references are recorded, not silent**: references the scan sees but no registry can answer for — `file://` subcharts, `@alias` repositories, templated image tags, build-arg `FROM` bases, and HelmReleases whose source kind is not `HelmRepository`/`OCIRepository`, whose source is not among the scanned files, or whose chart is not pinned — are stored per repository in `RepositoryScan.status.skipped` (deduped with a count, capped at 50). `/api/status` serves them as `repo_skipped`, and the "By repository" view names them on each repository card and rail link, so a reference the checker declined never reads as an absence
