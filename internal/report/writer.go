@@ -10,7 +10,6 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/yuriy-kovalchuk/yk-update-checker/internal/errkind"
-	"github.com/yuriy-kovalchuk/yk-update-checker/internal/extractor"
 	"github.com/yuriy-kovalchuk/yk-update-checker/internal/scan"
 )
 
@@ -28,25 +27,27 @@ type Writer struct {
 }
 
 // Repo records one repository's scan; a failed scan keeps its previous dependencies.
-func (w Writer) Repo(ctx context.Context, repo string, results []scan.Result, skipped []extractor.SkippedRef, scanErr error) error {
+func (w Writer) Repo(ctx context.Context, s scan.RepoScan) error {
 	now := metav1.Now().Rfc3339Copy()
-	rs, err := w.repoScan(ctx, repo)
+	rs, err := w.repoScan(ctx, s.Repo)
 	if err != nil {
 		return err
 	}
-	if scanErr == nil && len(results) > MaxDependencies {
-		scanErr = errkind.Wrap(errkind.TooLarge, fmt.Errorf("%d references, more than the %d a repository may store", len(results), MaxDependencies))
+	scanErr := s.Err
+	if scanErr == nil && len(s.Results) > MaxDependencies {
+		scanErr = errkind.Wrap(errkind.TooLarge, fmt.Errorf("%d references, more than the %d a repository may store", len(s.Results), MaxDependencies))
 	}
 	st := &rs.Status
-	st.Repo, st.LastScanTime, st.Error = repo, now, nil
+	st.Repo, st.LastScanTime, st.Error = s.Repo, now, nil
+	st.DurationSeconds = s.Duration.Seconds()
 	if scanErr != nil {
 		st.Phase = PhaseFailed
 		st.Error = &ErrorInfo{Kind: errkind.Of(scanErr), Message: scanErr.Error()}
 	} else {
-		if st.Counts, err = w.dependencies(ctx, repo, results, now); err != nil {
+		if st.Counts, err = w.dependencies(ctx, s.Repo, s.Results, now); err != nil {
 			return err
 		}
-		st.Skipped = skipped
+		st.Skipped = s.Skipped
 		st.Phase, st.LastSuccessTime = PhaseSucceeded, &now
 	}
 	rs.Labels = w.labels(nil)
@@ -134,6 +135,10 @@ func (w Writer) dependencies(ctx context.Context, repo string, results []scan.Re
 	for _, r := range results {
 		d := next(r, old, now)
 		d.Labels = w.labels(map[string]string{LabelRepoID: id, LabelType: r.Type, LabelOutdated: strconv.FormatBool(r.UpdateAvailable)})
+		// The ack label is the operator's, not the scan's: carry it over so a rescan cannot wipe it.
+		if prev, ok := old[d.Name]; ok && prev.Labels[LabelAcknowledged] != "" {
+			d.Labels[LabelAcknowledged] = prev.Labels[LabelAcknowledged]
+		}
 		counts.Checked++
 		if r.UpdateAvailable {
 			counts.Outdated++

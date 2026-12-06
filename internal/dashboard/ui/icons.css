@@ -37,6 +37,7 @@
 .i-inventory { --icon: url("/assets/icons/inventory.svg"); }
 .i-label { --icon: url("/assets/icons/label.svg"); }
 .i-light_mode { --icon: url("/assets/icons/light_mode.svg"); }
+.i-link { --icon: url("/assets/icons/link.svg"); }
 .i-menu { --icon: url("/assets/icons/menu.svg"); }
 .i-refresh { --icon: url("/assets/icons/refresh.svg"); }
 .i-schedule { --icon: url("/assets/icons/schedule.svg"); }

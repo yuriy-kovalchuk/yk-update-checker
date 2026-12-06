@@ -78,7 +78,9 @@ let scanningTimer = null;
 // What the "Up to date" card holds, so opening it fills the table without a re-render.
 let currentGroups = [];
 const filters = { q: '', repo: '', cat: '', scope: '', tile: '' };
-const prefs = { view: 'attention', showCurrent: false, ...loadPrefs() };
+const prefs = { view: 'attention', showCurrent: false, sort: 'urgency', ...loadPrefs() };
+// The j/k cursor: which visible row the keyboard is on, -1 for none.
+let cursor = -1;
 
 const $ = (id) => document.getElementById(id);
 const esc = (v) => String(v == null ? '' : v).replace(/[&<>"']/g, (c) => (
@@ -98,6 +100,9 @@ async function init() {
   $('scan-btn').addEventListener('click', () => triggerScan());
   $('q').addEventListener('input', (e) => { filters.q = e.target.value.trim().toLowerCase(); render(); });
   $('f-scope').addEventListener('change', (e) => { filters.scope = e.target.value; e.target.toggleAttribute('data-default', e.target.value === ''); render(); });
+  $('f-sort').value = prefs.sort;
+  $('f-sort').toggleAttribute('data-default', prefs.sort === 'urgency');
+  $('f-sort').addEventListener('change', (e) => { prefs.sort = e.target.value; savePrefs(); render(); });
   for (const link of document.querySelectorAll('.rail-item[data-view]')) {
     link.addEventListener('click', () => { prefs.view = link.dataset.view; savePrefs(); render(); });
   }
@@ -121,13 +126,15 @@ async function init() {
     filters.repo = filters.repo === link.dataset.repo ? '' : link.dataset.repo;
     render();
   });
-  window.addEventListener('hashchange', () => { applyHash(); render(); });
+  window.addEventListener('hashchange', () => { applyHash(); render(); revealOpen(); });
 
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && openKey()) { setOpen(''); return; }
     if (e.metaKey || e.ctrlKey || /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName)) return;
     if (e.key === '/') { e.preventDefault(); $('q').focus(); }
     if (e.key === 'r' && canScan()) { e.preventDefault(); triggerScan(); }
+    if (e.key === 'j' || e.key === 'k') { e.preventDefault(); moveCursor(e.key === 'j' ? 1 : -1); return; }
+    if (e.key === 'Enter' && !/^(BUTTON|A|SUMMARY)$/.test(e.target.tagName)) enterCursor();
   });
 
   // Appearance: the colour scheme and the drawer's width are the person's own; theme.js applied
@@ -153,6 +160,7 @@ async function init() {
 
   await refreshStatus();
   await loadResults();
+  revealOpen();
   setInterval(pollIdle, POLL_IDLE);
 }
 
@@ -343,6 +351,22 @@ function stateOf(r) {
 const rankOf = (state) => STATES.indexOf(state);
 const worst = (states) => states.reduce((a, b) => (rankOf(b) < rankOf(a) ? b : a), 'ok');
 
+// groupAge is the earliest outdated_since among a group's lines, or "" when none is known.
+function groupAge(g) {
+  return g.lines.map((l) => l.lead.outdated_since).filter(Boolean).sort()[0] || '';
+}
+
+// sortGroups orders by urgency, or by how long a reference has been outdated when the person chose that.
+function sortGroups(a, b) {
+  if (prefs.sort === 'age') {
+    const ga = groupAge(a), gb = groupAge(b);
+    if (ga && gb) return ga < gb ? -1 : ga > gb ? 1 : 0;
+    if (ga) return -1;
+    if (gb) return 1;
+  }
+  return rankOf(a.state) - rankOf(b.state) || String(a.dependency).localeCompare(String(b.dependency));
+}
+
 // The repo filter scopes the whole view, counts included; the kind also scopes the chips, the others narrow only the tables.
 const scoped = () => (filters.repo ? results.filter((r) => r.source === filters.repo) : results);
 
@@ -372,10 +396,10 @@ function buildGroups(rows) {
   return [...groups.values()].map((g) => {
     const lines = [...g.lines.values()].map((rs) => {
       rs.sort((a, b) => rankOf(stateOf(a)) - rankOf(stateOf(b)));
-      return { lead: rs[0], users: rs, state: stateOf(rs[0]) };
+      return { lead: rs[0], users: rs, state: stateOf(rs[0]), acked: rs.every((r) => r.acked) };
     }).sort((a, b) => rankOf(a.state) - rankOf(b.state) || String(a.lead.current_version).localeCompare(String(b.lead.current_version)));
-    return { ...g, lines, state: worst(lines.map((l) => l.state)) };
-  }).sort((a, b) => rankOf(a.state) - rankOf(b.state) || String(a.dependency).localeCompare(String(b.dependency)));
+    return { ...g, lines, state: worst(lines.map((l) => l.state)), acked: lines.every((l) => l.acked) };
+  }).sort(sortGroups);
 }
 
 // ---------- summary and filters ----------
@@ -436,19 +460,26 @@ function render() {
   renderCount(rows, groups);
 
   if (!groups.length) {
-    $('tables').innerHTML = `<section class="card"><div class="empty-state">${ic('search')}
-      <p>${results.length ? 'Nothing matches the current filters.' : 'No scan results yet — start a scan.'}</p></div></section>`;
+    setTables(`<section class="card"><div class="empty-state">${ic('search')}
+      <p>${results.length ? 'Nothing matches the current filters.' : 'No scan results yet — start a scan.'}</p></div></section>`);
     return;
   }
   if (prefs.view === 'category') {
-    $('tables').innerHTML = renderByCategory(groups);
+    setTables(renderByCategory(groups));
     return;
   }
   if (prefs.view === 'repo') {
-    $('tables').innerHTML = renderByRepository(rows);
+    setTables(renderByRepository(rows));
     return;
   }
-  $('tables').innerHTML = renderByAttention(groups);
+  setTables(renderByAttention(groups));
+}
+
+// setTables swaps the tables and redraws the j/k cursor over the new rows.
+function setTables(html) {
+  $('tables').innerHTML = html;
+  const rows = document.querySelectorAll('#tables tr.grp-row');
+  if (cursor >= 0 && cursor < rows.length) rows[cursor].classList.add('is-cursor');
 }
 
 function renderByAttention(groups) {
@@ -513,8 +544,11 @@ function card(mark, title, subHTML, body, updates, headHTML) {
 </section>`;
 }
 
+// Beyond this many rows a table scrolls inside itself, so its head stays visible.
+const STICKY_ROWS = 15;
+
 function tableHTML(groups) {
-  return `<div class="table-wrap"><table class="table">
+  return `<div class="table-wrap${groups.length > STICKY_ROWS ? ' is-long' : ''}"><table class="table">
   <thead><tr><th class="col-status">Status</th><th>Reference</th><th>Version</th><th class="col-notes">Notes</th><th class="col-caret"></th></tr></thead>
   <tbody>${groups.map(rowHTML).join('')}</tbody>
 </table></div>`;
@@ -529,7 +563,7 @@ function rowHTML(g) {
     ? versionsHTML(g.lines[0])
     : `<span class="vers">${plural(g.lines.length, 'pinned tag')}${behind ? ` · ${behind} behind` : ' · all current'}</span>`;
 
-  return `<tr class="grp-row is-${g.state}${open ? ' is-open' : ''}" data-key="${esc(g.key)}">
+  return `<tr class="grp-row is-${g.state}${g.acked ? ' is-acked' : ''}${open ? ' is-open' : ''}" data-key="${esc(g.key)}">
   <td class="col-status"><span class="status-cell"><span class="dot"></span>${esc(STATE_LABEL[g.state])}</span></td>
   <td>
     <button class="row-link" type="button" aria-expanded="${open}">${logo(g.type)}${refHTML(g)}</button>
@@ -537,7 +571,7 @@ function rowHTML(g) {
   </td>
   <td>${summary}</td>
   <td class="col-notes">${badgesHTML(g, users)}</td>
-  <td class="col-caret"><span class="caret">${ic(caret)}</span></td>
+  <td class="col-caret"><button class="copy-link" type="button" data-copy-link="${esc(g.key)}" aria-label="Copy link to this dependency" title="Copy link to this dependency">${ic('link')}</button><span class="caret">${ic(caret)}</span></td>
 </tr>${open ? `<tr class="detail-row is-${g.state}"><td colspan="5">${drawerHTML(g)}</td></tr>` : ''}`;
 }
 
@@ -554,6 +588,7 @@ function badgesHTML(g, users) {
   if (users.some((r) => r.digest_changed)) badges.push(badge('digest moved', 'is-drift', 'the tag points at a different image than in the previous scan', 'compare_arrows'));
   const kinds = [...new Set(users.filter((r) => r.check_error).map((r) => r.check_error_kind || 'other'))];
   if (kinds.length) badges.push(badge(kinds.length === 1 ? errLabel(kinds[0]) : 'lookup failed', 'is-error', kinds.map(errLabel).join(', '), 'error'));
+  if (g.acked) badges.push(badge('acked', '', 'acknowledged — its outdated alerts are silenced', 'done_all'));
   return badges.join('') || '<span class="muted">—</span>';
 }
 
@@ -695,8 +730,8 @@ function parseHash() {
   return out;
 }
 
-// syncHash writes what is on screen into the URL; replaceState keeps every keystroke out of the history.
-function syncHash() {
+// hashParts is the view state as URL parts, without the open dependency.
+function hashParts() {
   const parts = [];
   if (prefs.view !== 'attention') parts.push(`view=${encodeURIComponent(prefs.view)}`);
   if (filters.cat) parts.push(`cat=${encodeURIComponent(filters.cat)}`);
@@ -704,8 +739,21 @@ function syncHash() {
   if (filters.scope) parts.push(`scope=${encodeURIComponent(filters.scope)}`);
   if (filters.tile) parts.push(`tile=${encodeURIComponent(filters.tile)}`);
   if (filters.q) parts.push(`q=${encodeURIComponent(filters.q)}`);
+  return parts;
+}
+
+// syncHash writes what is on screen into the URL; replaceState keeps every keystroke out of the history.
+function syncHash() {
+  const parts = hashParts();
   if (openDep) parts.push(`dep=${encodeURIComponent(openDep)}`);
   history.replaceState(null, '', parts.length ? `#${parts.join('&')}` : location.pathname + location.search);
+}
+
+// linkURL is the shareable address of the current view with one dependency open.
+function linkURL(key) {
+  const parts = hashParts();
+  if (key) parts.push(`dep=${encodeURIComponent(key)}`);
+  return location.origin + location.pathname + location.search + (parts.length ? `#${parts.join('&')}` : '');
 }
 
 // applyHash restores the URL state into the page, including the controls render does not draw.
@@ -745,8 +793,54 @@ async function onTablesClick(e) {
     }
     return;
   }
+  const copyLink = e.target.closest('[data-copy-link]');
+  if (copyLink) {
+    try {
+      await navigator.clipboard.writeText(linkURL(copyLink.dataset.copyLink));
+      toast('ok', 'link copied');
+    } catch {
+      toast('err', 'clipboard unavailable');
+    }
+    return;
+  }
   const row = e.target.closest('tr.grp-row');
   if (row) setOpen(openKey() === row.dataset.key ? '' : row.dataset.key);
+}
+
+// paintCursor marks the cursor row and scrolls it into view; block is how far the scroll may move.
+function paintCursor(block) {
+  const rows = document.querySelectorAll('#tables tr.grp-row');
+  for (const r of rows) r.classList.remove('is-cursor');
+  if (cursor >= 0 && cursor < rows.length) {
+    rows[cursor].classList.add('is-cursor');
+    rows[cursor].scrollIntoView({ block });
+  }
+}
+
+// moveCursor walks the j/k cursor over the visible rows.
+function moveCursor(step) {
+  const rows = [...document.querySelectorAll('#tables tr.grp-row')];
+  if (!rows.length) return;
+  cursor = Math.min(rows.length - 1, Math.max(-1, cursor + step));
+  paintCursor('nearest');
+}
+
+// revealOpen brings the deep-linked dependency to the top of the view, cursor on it.
+function revealOpen() {
+  if (!openDep) return;
+  const rows = [...document.querySelectorAll('#tables tr.grp-row')];
+  const i = rows.findIndex((r) => r.dataset.key === openDep);
+  if (i < 0) return;
+  cursor = i;
+  paintCursor('start');
+}
+
+// enterCursor opens or closes the row the j/k cursor is on.
+function enterCursor() {
+  const rows = [...document.querySelectorAll('#tables tr.grp-row')];
+  if (cursor < 0 || cursor >= rows.length) return;
+  const key = rows[cursor].dataset.key;
+  setOpen(openKey() === key ? '' : key);
 }
 
 function onCurrentToggled(details) {

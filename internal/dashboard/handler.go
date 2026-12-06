@@ -4,6 +4,7 @@ package dashboard
 import (
 	"embed"
 	"errors"
+	"fmt"
 	"io/fs"
 	"log/slog"
 	"net/http"
@@ -48,6 +49,7 @@ func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
 	mux.Handle("GET /api/results", cached("no-store", http.HandlerFunc(h.results)))
 	mux.Handle("GET /api/status", cached("no-store", http.HandlerFunc(h.status)))
 	mux.HandleFunc("POST /api/scan/trigger", h.trigger)
+	mux.Handle("GET /badge.svg", cached("public, max-age=60", http.HandlerFunc(h.badge)))
 	if h.Metrics != nil {
 		mux.Handle("GET /metrics", h.Metrics)
 	}
@@ -66,11 +68,17 @@ func cached(cacheControl string, next http.Handler) http.Handler {
 	})
 }
 
+// resultView is one /api/results row: the stored status plus what only the CR's metadata knows.
+type resultView struct {
+	report.DepStatus
+	Acked bool `json:"acked,omitempty"`
+}
+
 func (h *Handler) results(w http.ResponseWriter, _ *http.Request) {
 	deps := h.Snapshot().Deps
-	out := make([]report.DepStatus, len(deps))
+	out := make([]resultView, len(deps))
 	for i, d := range deps {
-		out[i] = d.Status
+		out[i] = resultView{DepStatus: d.Status, Acked: report.Acked(d)}
 	}
 	middleware.WriteJSON(w, http.StatusOK, out)
 }
@@ -132,6 +140,47 @@ func (h *Handler) status(w http.ResponseWriter, r *http.Request) {
 	}
 	st.LastError = strings.Join(msgs, "\n")
 	middleware.WriteJSON(w, http.StatusOK, st)
+}
+
+// badge tiers, shields-style: green when nothing is outdated, red when a major bump waits.
+const (
+	badgeGreen  = "#4c1"
+	badgeOrange = "#fe7d37"
+	badgeRed    = "#e05d44"
+)
+
+// badge answers GET /badge.svg with the outdated count as a static badge; only numbers reach it, never repository text.
+func (h *Handler) badge(w http.ResponseWriter, _ *http.Request) {
+	outdated, major := 0, false
+	for _, d := range h.Snapshot().Deps {
+		if d.Status.UpdateAvailable {
+			outdated++
+			major = major || d.Status.Scope == "major"
+		}
+	}
+	color := badgeGreen
+	switch {
+	case major:
+		color = badgeRed
+	case outdated > 0:
+		color = badgeOrange
+	}
+	w.Header().Set("Content-Type", "image/svg+xml")
+	_, _ = fmt.Fprint(w, badgeSVG(outdated, color))
+}
+
+// badgeSVG is the whole document: a fixed-width static badge whose value segment carries the tier colour.
+func badgeSVG(count int, color string) string {
+	return fmt.Sprintf(`<svg xmlns="http://www.w3.org/2000/svg" width="100" height="20" role="img" aria-label="%d outdated">
+<title>%d outdated</title>
+<rect width="100" height="20" rx="3" fill="#4d4d4d"/>
+<rect x="64" width="36" height="20" rx="3" fill="%s"/>
+<rect x="64" width="4" height="20" fill="%s"/>
+<g fill="#fff" text-anchor="middle" font-family="DejaVu Sans,Verdana,Geneva,sans-serif" font-size="11">
+<text x="32" y="14">outdated</text>
+<text x="82" y="14">%d</text>
+</g>
+</svg>`, count, count, color, color, count)
 }
 
 func (h *Handler) trigger(w http.ResponseWriter, r *http.Request) {

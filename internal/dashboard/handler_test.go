@@ -89,6 +89,7 @@ func TestStaticAssetsServed(t *testing.T) {
 		{"/assets/controls.css", "text/css"},
 		{"/assets/data.css", "text/css"},
 		{"/assets/responsive.css", "text/css"},
+		{"/badge.svg", "image/svg+xml"},
 		{"/assets/app.js", "text/javascript"},
 		{"/assets/theme.js", "text/javascript"},
 		{"/assets/icons/search.svg", "image/svg+xml"},
@@ -487,5 +488,131 @@ func TestDashboardElementsMatchThePage(t *testing.T) {
 	}
 	if asked < 10 {
 		t.Fatalf("app.js asks for %d ids; expected the dashboard's set", asked)
+	}
+}
+
+// TestResultsCarryTheAckLabel: /api/results marks acknowledged references, so the UI can dim what the operator silenced.
+func TestResultsCarryTheAckLabel(t *testing.T) {
+	snap := report.Snapshot{Deps: []report.Dependency{
+		{ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{report.LabelAcknowledged: "true"}},
+			Status: report.DepStatus{Result: scan.Result{Source: "homelab", Dependency: "podinfo", CurrentVersion: "1.0.0", LatestVersion: "2.0.0", UpdateAvailable: true}}},
+	}}
+	var got []struct {
+		scan.Result
+		Acked bool `json:"acked"`
+	}
+	if err := json.Unmarshal(get(newTestMux(snap, fakeTrigger{}), http.MethodGet, "/api/results").Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || !got[0].Acked {
+		t.Errorf("results = %+v, want the acked flag", got)
+	}
+}
+
+// TestBadgeSVG: the badge is a numbers-only SVG whose tier colour says whether anything is outdated or a major waits.
+func TestBadgeSVG(t *testing.T) {
+	deps := func(scopes ...string) report.Snapshot {
+		var snap report.Snapshot
+		for _, s := range scopes {
+			snap.Deps = append(snap.Deps, report.Dependency{Status: report.DepStatus{Result: scan.Result{UpdateAvailable: true, Scope: s}}})
+		}
+		return snap
+	}
+	for _, tc := range []struct {
+		name  string
+		snap  report.Snapshot
+		count string
+		color string
+	}{
+		{"clean", report.Snapshot{}, ">0<", "#4c1"},
+		{"outdated", deps("patch", "minor"), ">2<", "#fe7d37"},
+		{"major waits", deps("patch", "major"), ">2<", "#e05d44"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := get(newTestMux(tc.snap, fakeTrigger{}), http.MethodGet, "/badge.svg")
+			if w.Code != http.StatusOK || !strings.HasPrefix(w.Header().Get("Content-Type"), "image/svg+xml") {
+				t.Fatalf("status %d, content-type %q", w.Code, w.Header().Get("Content-Type"))
+			}
+			body := w.Body.String()
+			if !strings.Contains(body, tc.count) || !strings.Contains(body, tc.color) {
+				t.Errorf("body = %s, want count %s and colour %s", body, tc.count, tc.color)
+			}
+		})
+	}
+}
+
+// TestBadgeIgnoresRepositoryText: only numbers reach the badge, so a hostile dependency name never lands in the document.
+func TestBadgeIgnoresRepositoryText(t *testing.T) {
+	snap := report.Snapshot{Deps: []report.Dependency{
+		{Status: report.DepStatus{Result: scan.Result{UpdateAvailable: true, Dependency: "</text><script>alert(1)</script>", Source: "homelab"}}},
+	}}
+	body := get(newTestMux(snap, fakeTrigger{}), http.MethodGet, "/badge.svg").Body.String()
+	if strings.Contains(body, "script") || strings.Contains(body, "homelab") {
+		t.Errorf("repository text reached the badge: %s", body)
+	}
+}
+
+// TestAckedRowsDim: an acknowledged reference dims its row, so silenced work is visible at a glance.
+func TestAckedRowsDim(t *testing.T) {
+	if !strings.Contains(readUI(t, "ui/app.js"), "is-acked") {
+		t.Error("app.js does not mark acknowledged rows")
+	}
+}
+
+// TestRowsCarryTheirActions: every row offers a copy-link button, and the keyboard walks the rows with j/k and Enter without stealing it from a focused summary.
+func TestRowsCarryTheirActions(t *testing.T) {
+	js := readUI(t, "ui/app.js")
+	if !strings.Contains(funcBody(t, js, "function rowHTML(g)"), "copy-link") {
+		t.Error("rowHTML has no copy-link action")
+	}
+	for _, want := range []string{"function moveCursor", "function enterCursor", "is-cursor"} {
+		if !strings.Contains(js, want) {
+			t.Errorf("app.js does not wire the keyboard cursor: %s missing", want)
+		}
+	}
+	if !strings.Contains(js, "/^(BUTTON|A|SUMMARY)$/") {
+		t.Error("Enter on a focused summary would toggle the details and the cursor row at once")
+	}
+}
+
+// TestSortPrefersOldestBehind: the toolbar offers the sort choice and the grouping honours the stored preference.
+func TestSortPrefersOldestBehind(t *testing.T) {
+	js, html := readUI(t, "ui/app.js"), readUI(t, "ui/index.html")
+	if !strings.Contains(html, `id="f-sort"`) {
+		t.Error("index.html has no sort control")
+	}
+	if !strings.Contains(js, "sortGroups") || !strings.Contains(js, "prefs.sort") {
+		t.Error("app.js does not sort by the stored preference")
+	}
+}
+
+// TestLongTablesKeepTheirHead: a table beyond STICKY_ROWS scrolls inside itself, so its header stays visible.
+func TestLongTablesKeepTheirHead(t *testing.T) {
+	js, css := readUI(t, "ui/app.js"), readUI(t, "ui/data.css")
+	if !strings.Contains(js, "is-long") || !strings.Contains(js, "STICKY_ROWS") {
+		t.Error("tableHTML does not mark long tables")
+	}
+	if !strings.Contains(css, "position: sticky") {
+		t.Error("data.css does not make the long table head sticky")
+	}
+}
+
+// TestDeepLinkScrollsToTheRow: a deep-linked dependency comes to the top of the view after the first render and after a hash change, clear of the sticky chrome.
+func TestDeepLinkScrollsToTheRow(t *testing.T) {
+	js, css := readUI(t, "ui/app.js"), readUI(t, "ui/data.css")
+	if !strings.Contains(js, "function revealOpen") {
+		t.Error("app.js has no revealOpen")
+	}
+	if !strings.Contains(js, "paintCursor('start')") {
+		t.Error("the deep-linked row is not scrolled to the start of the view")
+	}
+	if !strings.Contains(js, "applyHash(); render(); revealOpen();") {
+		t.Error("the hashchange listener does not reveal the deep-linked row")
+	}
+	if !strings.Contains(js, "await loadResults();\n  revealOpen();") {
+		t.Error("the first render does not reveal the deep-linked row")
+	}
+	if !strings.Contains(css, "scroll-margin-top") {
+		t.Error("rows do not clear the sticky app bar and table head when scrolled to")
 	}
 }

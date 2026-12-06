@@ -36,7 +36,7 @@ type RunnerOptions struct {
 	// MaxFileBytes skips repository files larger than this; 0 means DefaultMaxFileBytes.
 	MaxFileBytes int64
 	// OnRepo is called once per repository as it finishes; its error fails that repository.
-	OnRepo func(repo string, results []Result, skipped []extractor.SkippedRef, err error) error
+	OnRepo func(RepoScan) error
 }
 
 // DefaultMaxFileBytes caps one repository file the scan reads.
@@ -70,6 +70,15 @@ func NewRunner(opts RunnerOptions) *Runner {
 		opts.ParallelChecks = config.DefaultParallelChecks
 	}
 	return &Runner{opts: opts, syncer: gitsync.New(timeout)}
+}
+
+// RepoScan is one repository's outcome as the runner reports it: what it found, what it skipped, how long it took and why it failed.
+type RepoScan struct {
+	Repo     string
+	Results  []Result
+	Skipped  []extractor.SkippedRef
+	Duration time.Duration
+	Err      error
 }
 
 // RepoError is a repository that could not be synced. Callers use Repo to keep that repository's previous results instead of dropping them.
@@ -114,13 +123,15 @@ func (r *Runner) Run(ctx context.Context) (results []Result, repoErrs []error, e
 	var mu sync.Mutex
 
 	runConcurrent(ctx, r.opts.Repos, maxConcurrentRepos, func(ctx context.Context, repo config.Repo) {
+		start := time.Now()
 		repoResults, repoSkipped, err := r.scanRepo(ctx, workDir, repo)
+		duration := time.Since(start)
 		if ctx.Err() != nil {
 			return // interrupted: not scanned, so its previous report stands
 		}
 		if r.opts.OnRepo != nil {
 			// a report that was not stored is a failed repository, whatever the scan itself did
-			if hookErr := r.opts.OnRepo(repo.Name, repoResults, repoSkipped, err); hookErr != nil {
+			if hookErr := r.opts.OnRepo(RepoScan{Repo: repo.Name, Results: repoResults, Skipped: repoSkipped, Duration: duration, Err: err}); hookErr != nil {
 				err = errors.Join(err, hookErr)
 			}
 		}

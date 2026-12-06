@@ -108,7 +108,9 @@
     grid-template-columns: 1fr;
   }
 
-  .table-wrap {
+  .table-wrap,
+  .table-wrap.is-long {
+    max-height: none;
     overflow: visible;
   }
 

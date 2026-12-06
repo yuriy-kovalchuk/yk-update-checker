@@ -138,10 +138,24 @@ details.card[open] > summary .caret {
 .table thead th {
   height: 36px;
   color: var(--on-surface-variant);
-  background: color-mix(in srgb, var(--on-surface) 3%, transparent);
+  background: color-mix(in srgb, var(--on-surface) 3%, var(--card));
   font-size: 12px;
   font-weight: 500;
   letter-spacing: .3px;
+}
+
+/* A long table scrolls inside itself so its head stays visible; the inset shadow keeps the head's underline while sticky. */
+.table-wrap.is-long {
+  max-height: 70vh;
+  overflow-y: auto;
+}
+
+.table-wrap.is-long .table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  border-bottom: none;
+  box-shadow: inset 0 -1px 0 var(--outline-variant);
 }
 
 .table tbody tr:hover {
@@ -155,10 +169,18 @@ details.card[open] > summary .caret {
 
 tr.grp-row {
   cursor: pointer;
+  /* A scrolled-to row must clear the sticky app bar and table head. */
+  scroll-margin-top: calc(var(--bar) + 8px);
 }
 
 tr.grp-row.is-open {
   background: color-mix(in srgb, var(--on-surface) 4%, transparent);
+}
+
+/* The j/k cursor: a ring on the row the keyboard is on. */
+tr.grp-row.is-cursor {
+  outline: 2px solid var(--primary);
+  outline-offset: -2px;
 }
 
 .row-link {
@@ -201,8 +223,28 @@ tr.grp-row.is-open {
 }
 
 .col-caret {
-  width: 24px;
-  padding-left: 0;
+  width: 64px;
+  white-space: nowrap;
+}
+
+/* The row's own action: copy a shareable link beside the caret. */
+.copy-link {
+  padding: 0;
+  margin-right: 6px;
+  border: 0;
+  background: none;
+  color: var(--on-surface-variant);
+  cursor: pointer;
+}
+
+.copy-link:hover {
+  color: var(--on-surface);
+}
+
+.copy-link .icon {
+  width: 16px;
+  height: 16px;
+  vertical-align: -3px;
 }
 
 .caret .icon {
@@ -251,6 +293,11 @@ tr.grp-row.is-open {
   --state: var(--success);
   --state-container: var(--success-container);
   --state-on: var(--on-success-container);
+}
+
+/* An acknowledged reference dims: the operator silenced it, the scan still shows it. */
+.grp-row.is-acked {
+  opacity: .6;
 }
 
 .status-cell {

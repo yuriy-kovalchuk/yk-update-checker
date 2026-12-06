@@ -17,9 +17,10 @@ LDFLAGS      := -s -w -X $(VERSION_PKG).Version=$(VERSION) -X $(VERSION_PKG).Com
 build: ## compile bin/update-checker
 	CGO_ENABLED=0 go build -trimpath -ldflags="$(LDFLAGS)" -o bin/update-checker ./cmd/update-checker
 
+# allowDangerousTypes: duration_seconds is a float the scanner writes and Prometheus reads; no cross-language client touches these CRDs.
 generate: ## CRDs from the report types into the chart
 	rm -rf charts/yk-update-checker/files/crds
-	go run sigs.k8s.io/controller-tools/cmd/controller-gen@$(CONTROLLER_GEN) crd paths=./internal/report/... output:crd:dir=charts/yk-update-checker/files/crds
+	go run sigs.k8s.io/controller-tools/cmd/controller-gen@$(CONTROLLER_GEN) crd:allowDangerousTypes=true paths=./internal/report/... output:crd:dir=charts/yk-update-checker/files/crds
 
 run: build ## local dashboard: reports in ./data, scans as child processes
 	bin/update-checker dashboard --mode=local --config $(CONFIG) --verbose

@@ -74,6 +74,11 @@ spec:
                 - failed
                 - outdated
                 type: object
+              duration_seconds:
+                description: DurationSeconds is how long the latest run spent on this
+                  repository.
+                minimum: 0
+                type: number
               error:
                 description: ErrorInfo is a classified failure.
                 properties:

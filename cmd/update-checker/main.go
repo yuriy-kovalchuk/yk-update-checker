@@ -140,13 +140,13 @@ func runScan(ctx context.Context, args []string) error {
 func scanRepos(ctx context.Context, cfg *config.Config, writer *report.Writer) error {
 	names := repoNames(cfg)
 	var tracker *reached
-	var onRepo func(string, []scan.Result, []extractor.SkippedRef, error) error
+	var onRepo func(scan.RepoScan) error
 	if writer != nil {
 		if err := writer.Prune(ctx, names); err != nil {
 			return fmt.Errorf("prune reports of removed repositories: %w", err)
 		}
-		tracker = &reached{done: map[string]bool{}, write: func(repo string, results []scan.Result, skipped []extractor.SkippedRef, err error) error {
-			return writer.Repo(ctx, repo, results, skipped, err)
+		tracker = &reached{done: map[string]bool{}, write: func(s scan.RepoScan) error {
+			return writer.Repo(ctx, s)
 		}}
 		onRepo = tracker.onRepo
 	}
@@ -188,14 +188,14 @@ func repoNames(cfg *config.Config) []string {
 type reached struct {
 	mu    sync.Mutex
 	done  map[string]bool
-	write func(repo string, results []scan.Result, skipped []extractor.SkippedRef, err error) error
+	write func(scan.RepoScan) error
 }
 
-func (r *reached) onRepo(repo string, results []scan.Result, skipped []extractor.SkippedRef, err error) error {
+func (r *reached) onRepo(s scan.RepoScan) error {
 	r.mu.Lock()
-	r.done[repo] = true
+	r.done[s.Repo] = true
 	r.mu.Unlock()
-	return r.write(repo, results, skipped, err)
+	return r.write(s)
 }
 
 // failRest records every repository the scan never reached as failed with scanErr.
@@ -206,7 +206,7 @@ func (r *reached) failRest(repos []string, scanErr error) error {
 		done := r.done[repo]
 		r.mu.Unlock()
 		if !done {
-			errs = append(errs, r.onRepo(repo, nil, nil, scanErr))
+			errs = append(errs, r.onRepo(scan.RepoScan{Repo: repo, Err: scanErr}))
 		}
 	}
 	return errors.Join(errs...)
@@ -251,7 +251,7 @@ func setup(verbose bool) {
 	}
 }
 
-func buildRunner(cfg *config.Config, onRepo func(string, []scan.Result, []extractor.SkippedRef, error) error) (*scan.Runner, error) {
+func buildRunner(cfg *config.Config, onRepo func(scan.RepoScan) error) (*scan.Runner, error) {
 	deadline, err := cfg.ScanDeadline()
 	if err != nil {
 		return nil, err

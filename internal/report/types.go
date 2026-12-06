@@ -17,13 +17,18 @@ const (
 	APIVersion = Group + "/v1alpha1"
 )
 
-// Labels on every Dependency.
+// Labels on every Dependency, plus the operator-set ack.
 const (
 	LabelRepoID   = Group + "/repo-id"
 	LabelType     = Group + "/type"
 	LabelOutdated = Group + "/outdated"
 	LabelInstance = "app.kubernetes.io/instance" // the Helm release; one release per namespace
+	// LabelAcknowledged is the operator's ack, set with kubectl label: an acknowledged reference leaves the outdated metric and dims in the UI.
+	LabelAcknowledged = Group + "/acknowledged"
 )
+
+// Acked reports whether the operator acknowledged d, silencing its outdated alerts.
+func Acked(d Dependency) bool { return d.Labels[LabelAcknowledged] == "true" }
 
 // Phases of a RepositoryScan.
 const (
@@ -57,6 +62,9 @@ type RepoStatus struct {
 	// Skipped lists references the scan saw but no registry can answer (file://, @alias, templated, build-arg bases), bounded by scan.MaxSkippedRefs.
 	// +kubebuilder:validation:MaxItems=50
 	Skipped []extractor.SkippedRef `json:"skipped,omitempty"`
+	// DurationSeconds is how long the latest run spent on this repository.
+	// +kubebuilder:validation:Minimum=0
+	DurationSeconds float64 `json:"duration_seconds,omitempty"`
 	// History is newest first, capped by the scanner's --history.
 	// +kubebuilder:validation:MaxItems=100
 	History []Run `json:"history,omitempty"`

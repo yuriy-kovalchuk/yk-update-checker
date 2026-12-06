@@ -18,7 +18,7 @@ flowchart LR
     browser(["browser"])
 
     subgraph dash["update-checker dashboard — 1..N replicas"]
-        handler["API + embedded UI<br/>GET / · /api/results · /api/status · /assets/ · /fonts/<br/>POST /api/scan/trigger · GET /health · /ready · /metrics"]
+        handler["API + embedded UI<br/>GET / · /api/results · /api/status · /badge.svg · /assets/ · /fonts/<br/>POST /api/scan/trigger · GET /health · /ready · /metrics"]
         poller["report.Poller<br/>re-reads the backend every 5s"]
         trigger["trigger.Trigger<br/>kubernetes: Job from the scanner CronJob<br/>local: child scan process"]
         poller -->|"report.Snapshot"| handler
@@ -141,7 +141,11 @@ colour roles as tokens defined twice (`:root` dark, `[data-theme="light"]`), an 
 a collapsible rail, a row of state filter chips, outlined cards holding tables, and tonal
 chips for state. The page can be read by attention, by reference kind or by repository; the
 rail also lists every repository with its update count and an error dot when its latest scan
-failed.
+failed. Rows carry a copy-link action for the current filtered view, `j`/`k` and `Enter` walk
+and open rows, a long table scrolls inside itself so its head stays visible, and the Sort
+control switches between urgency and oldest-behind-first; acknowledged references dim and are
+marked "acked". `GET /badge.svg` serves the outdated count as a static shields-style badge —
+green when clean, orange when outdated, red when a major waits — numbers only, cached a minute.
 
 Constraints that are not taste:
 
@@ -195,10 +199,15 @@ Key metrics (the shipped Grafana dashboard charts all of them, mirroring the UI'
 - `update_checker_dependency_digest_drift` — value `1`, one series per reference whose image digest moved since the previous scan: a floating tag re-pushed under the same name, or a digest pin that no longer matches what its tag serves. Presence is the signal, and it is reported whether or not a version change was found; the series lives until the next scan.
 - `update_checker_dependency_check_failed_info` — value `1`, one series per reference the latest scan could not check, with the identity labels plus `error_kind`.
 - `update_checker_dependency_skipped_tags` — per reference, how many candidate tags were rejected as strays; no series when none were.
+- `update_checker_dependency_age_days` — whole days since the reference was first found outdated, so "outdated > 30d" alerts tell fresh from long-neglected work; an acknowledged reference exports nothing.
+- `update_checker_references_skipped{source,reason}` — references the latest scan saw but no registry can answer (file://, @alias, templated, build-arg bases), summed per reason: the checker's blind spots, visible and alertable.
+- `update_checker_repository_scan_duration_seconds{source}` — seconds the repository's latest run took, stored on `RepositoryScan.status.duration_seconds`; a rising value is the early warning for a repository getting slow to clone or check.
 - `update_checker_last_scan_time` — unix time of the newest successful repository scan over all repositories, read from the `RepositoryScan` resources, so it survives a dashboard restart. The staleness alert relies on it; it is deliberately label-free (see below).
 - `update_checker_repository_scan_failed{source,kind}` — `1` while a repository's latest scan failed, else `0`. Its dependencies keep their previous values, so the outdated metrics look unchanged without this.
 
 Both dashboards filter by repository: the UI's repository links scope its tiles and list, and the Grafana `repo` variable (`label_values(update_checker_dependencies_scanned, source)`, multi-value with All) goes into every panel query. `update_checker_last_scan_time` has no `source` label, so Grafana's *Last scan* panel stays global: it answers "is the scanner alive at all", and labelling it per repository would turn the staleness alert into one alert per repository.
+
+**Acknowledging** a dependency is a label, not a UI state: `kubectl label dependencies <name> updatechecker.yuriykovalchuk.dev/acknowledged=true`. An acked reference exports neither `dependency_outdated_info` nor `dependency_age_days`, so its alerts resolve on their own; the writer carries the label over when the reference changes, and a new pin is a new object whose ack starts clean. Failed-check and drift series are untouched — an ack silences "this is outdated", not "the scan broke".
 
 The chart ships opt-in CRDs (both disabled by default):
 
@@ -254,7 +263,7 @@ internal/
   memlimit/             Go heap limit = 70% of the cgroup memory limit
   kube/                 Connect() (in-cluster config + namespace), Env.Leader (Lease election), Env.Lock (scan Lease)
   errkind/              failure kinds: Wrap where understood, Of anywhere
-  dashboard/            GET /, GET /favicon.svg, GET /api/results, GET /api/status, POST /api/scan/trigger, GET /metrics, GET /assets/, GET /fonts/; embeds ui/
+  dashboard/            GET /, GET /favicon.svg, GET /api/results, GET /api/status, GET /badge.svg, POST /api/scan/trigger, GET /metrics, GET /assets/, GET /fonts/; embeds ui/
   extractor/            Extractor interface over *File (YAML parsed once) + HelmChart, FluxCD, Images and Dockerfile
   registry/             version resolution: HTTPS index.yaml, OCI tag listing, container image tags; scope.go (all
                         version comparison), vendor.go (one dialect per vendor tag API), client.go (limits, HTTP client)
@@ -362,8 +371,9 @@ platform, not to the app. What that means in practice:
   scanner CronJob — never a caller-supplied spec). The two API `GET`s, the page
   itself and `/favicon.svg` answer `Cache-Control: no-store`, so no proxy in front
   of the dashboard may answer a poll — or a page load — from cache; `/assets/`
-  answers `no-cache` (revalidate on every load) and `/fonts/` may be cached for a
-  week. `/metrics` is likewise open to whoever can reach it. The chart ships a
+  answers `no-cache` (revalidate on every load), `/fonts/` may be cached for a
+  week, and `/badge.svg` — the one cacheable data endpoint — is cached for a
+  minute, so a README badge can lag the reports by that much. `/metrics` is likewise open to whoever can reach it. The chart ships a
   plain `ClusterIP` Service and **no `NetworkPolicy`**, so every pod in the cluster
   qualifies as "can reach it".
   Replacing the reports is *not* part of that surface: writing them needs

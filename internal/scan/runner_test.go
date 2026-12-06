@@ -275,9 +275,9 @@ func TestOnRepoReportsEveryRepository(t *testing.T) {
 		},
 		NewExtractors:  func() []extractor.Extractor { return nil },
 		ParallelChecks: 2,
-		OnRepo: func(repo string, _ []Result, _ []extractor.SkippedRef, err error) error {
+		OnRepo: func(s RepoScan) error {
 			mu.Lock()
-			kinds[repo] = errkind.Of(err)
+			kinds[s.Repo] = errkind.Of(s.Err)
 			mu.Unlock()
 			return nil
 		},
@@ -306,9 +306,9 @@ dependencies:
 			return []extractor.Extractor{extractor.NewHelmChart(), extractor.NewFluxCD(), extractor.NewImages()}
 		},
 		ParallelChecks: 2,
-		OnRepo: func(_ string, _ []Result, got []extractor.SkippedRef, _ error) error {
+		OnRepo: func(s RepoScan) error {
 			mu.Lock()
-			skipped = got
+			skipped = s.Skipped
 			mu.Unlock()
 			return nil
 		},
@@ -319,6 +319,22 @@ dependencies:
 	want := []extractor.SkippedRef{{Name: "common", Reason: "local or aliased repository, not a registry", Count: 1}}
 	if len(skipped) != 1 || skipped[0] != want[0] {
 		t.Errorf("OnRepo skipped = %+v, want %+v", skipped, want)
+	}
+}
+
+// TestOnRepoCarriesDuration: every scanned repo reports how long it took, so update_checker_repository_scan_duration_seconds has something to export.
+func TestOnRepoCarriesDuration(t *testing.T) {
+	var got time.Duration
+	r := NewRunner(RunnerOptions{
+		Repos:         []config.Repo{{Name: "missing", URL: filepath.Join(t.TempDir(), "nope")}},
+		NewExtractors: func() []extractor.Extractor { return nil },
+		OnRepo:        func(s RepoScan) error { got = s.Duration; return nil },
+	})
+	if _, _, err := r.Run(context.Background()); err == nil {
+		t.Fatal("Run succeeded with an unreachable repository")
+	}
+	if got <= 0 {
+		t.Errorf("duration = %v, want more than zero", got)
 	}
 }
 
@@ -454,7 +470,7 @@ func TestOnRepoErrorFailsTheRepository(t *testing.T) {
 	r := NewRunner(RunnerOptions{
 		Repos:         []config.Repo{{Name: "r", URL: dir}},
 		NewExtractors: func() []extractor.Extractor { return []extractor.Extractor{extractor.NewHelmChart()} },
-		OnRepo:        func(string, []Result, []extractor.SkippedRef, error) error { return errors.New("report write refused") },
+		OnRepo:        func(RepoScan) error { return errors.New("report write refused") },
 	})
 	_, _, err := r.Run(context.Background())
 	if err == nil || !strings.Contains(err.Error(), "report write refused") {
@@ -470,7 +486,7 @@ func TestCancelledRunReportsNothing(t *testing.T) {
 	r := NewRunner(RunnerOptions{
 		Repos:         []config.Repo{{Name: "r", URL: filepath.Join(t.TempDir(), "missing")}},
 		NewExtractors: func() []extractor.Extractor { return nil },
-		OnRepo:        func(string, []Result, []extractor.SkippedRef, error) error { called = true; return nil },
+		OnRepo:        func(RepoScan) error { called = true; return nil },
 	})
 	if _, _, err := r.Run(ctx); err == nil {
 		t.Fatal("Run succeeded on a cancelled context")
@@ -485,7 +501,7 @@ func TestOnRepoErrorFailsTheRepositoryWhenScanFailedToo(t *testing.T) {
 	r := NewRunner(RunnerOptions{
 		Repos:         []config.Repo{{Name: "r", URL: "https://host.invalid/x.git"}},
 		NewExtractors: func() []extractor.Extractor { return nil },
-		OnRepo:        func(string, []Result, []extractor.SkippedRef, error) error { return errors.New("report write refused") },
+		OnRepo:        func(RepoScan) error { return errors.New("report write refused") },
 	})
 	_, repoErrs, err := r.Run(context.Background())
 	if err == nil || !strings.Contains(err.Error(), "report write refused") {
