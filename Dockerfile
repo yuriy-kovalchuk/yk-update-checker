@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 
-FROM --platform=$BUILDPLATFORM golang:1.27.4-alpine AS builder
+FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine AS builder
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN --mount=type=cache,target=/root/.cache/go-build \
@@ -20,7 +20,7 @@ RUN --mount=type=cache,target=/root/.cache/go-build \
     -o /update-checker ./cmd/update-checker
 
 # Runtime pinned by digest: this image's git reads every credential (refresh: docker buildx imagetools inspect alpine/git:<tag>).
-FROM alpine/git:v2.54.1@sha256:27279f417b0d0f6267fe22468fb12ecc2dd84783e6b44a6642d1c31f61e174b7
+FROM alpine/git:v2.56.1@sha256:af4922c521d27bb75cb34e3c88c763134fec1d454a8e1f857a17558f5ea52fb1
 # The base freezes its packages at its own build date; apk upgrade resolves them at ours instead.
 RUN apk upgrade --no-cache
 LABEL org.opencontainers.image.title="yk-update-checker" \
