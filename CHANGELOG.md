@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.7] - 2026-12-18
+
+### Security
+- **Toolchain**: Go 1.27.4 → 1.27.5 (`go.mod`, Dockerfile builder `golang:1.27.5-alpine`), which closes `GO-2026-7051`/`GO-2026-7052` and six HIGH `net/http` CVEs (`CVE-2026-97044`/`97047`/`97048`/`97049`/`97050`/`97053` — trailers, IDNA, Content-Disposition, HTTPS proxy) that had turned the `govulncheck` job red
+- **`golang.org/x/net` v0.62.0 → v0.65.0**: closes `CVE-2026-97044` (DoS via unrestricted DNS label length) and `CVE-2026-97047` (trailer flood from a malicious backend)
+- **Runtime image pin**: `alpine/git:v2.54.1` → `alpine/git:v2.56.1` (Alpine 3.24.4 → 3.25), digest `sha256:27279f41…` → `sha256:af4922c5…`, verified against the registry index: `apk upgrade` now resolves busybox `1.38.0-r13` and sqlite-libs `3.54.1-r1`, clearing the OS HIGHs the image gate flagged (`CVE-2026-124747`, `CVE-2026-38753`/`38754`/`38755`, the `CVE-2026-1193xx`/`119586`/`119591` series). Caveat: Alpine has published these fixes for `x86_64` only so far — until the `aarch64` repository catches up, the arm64 image still carries busybox `1.38.0-r9` and sqlite-libs `3.54.1-r0`
+
 ## [0.4.6] - 2026-12-06
 
 ### Added
