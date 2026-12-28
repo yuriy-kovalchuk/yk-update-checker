@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-28
+
 ### Changed
 - Updated the Kubernetes Go libraries to v0.38.0, YAML to v3.0.6, HCL to v2.26.0 and go-cty to v1.20.1.
 - **Dashboard** groups updates, issues and all dependencies under Review, with a trend chart, file paths and side-by-side details. Repositories and History remain directly accessible.
