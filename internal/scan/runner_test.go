@@ -200,7 +200,11 @@ func newTestRunnerDeadline(repos []config.Repo, timeout time.Duration) *Runner {
 func hangingGit(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "git"), []byte("#!/bin/sh\nexec sleep 30\n"), 0o755); err != nil {
+	real, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "git"), []byte("#!/bin/sh\ncase \"$*\" in *wedge.git*) exec sleep 30;; esac\nexec \""+real+"\" \"$@\"\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
@@ -239,12 +243,12 @@ func TestRunAbortsWhenGitCommandTimesOut(t *testing.T) {
 
 // TestRunAbortsWhenScanDeadlineExpires: Run must return an actionable error, not stay "scanning" forever.
 func TestRunAbortsWhenScanDeadlineExpires(t *testing.T) {
-	repos := []config.Repo{{Name: "wedge", URL: hangingGit(t)}}
+	repos := []config.Repo{{Name: "wedge", URL: hangingGit(t)}, {Name: "done", URL: initGitRepo(t, map[string]string{"README": "ok"})}}
 	_, _, err := newTestRunnerDeadline(repos, 2*time.Second).Run(context.Background())
 	if err == nil {
 		t.Fatal("a scan that outlived scan_timeout must report failure, not a truncated success")
 	}
-	if !strings.Contains(err.Error(), "scan_timeout") {
+	if !strings.Contains(err.Error(), "scan_timeout") || !strings.Contains(err.Error(), "1 of 2 repos completed") {
 		t.Errorf("err = %v, want it to name scan_timeout so the fix is obvious", err)
 	}
 }
@@ -411,18 +415,15 @@ func TestRunDoesNotFollowSymlinksOutOfTheCheckout(t *testing.T) {
 	}
 }
 
-func TestRunSkipsOversizedFiles(t *testing.T) {
+func TestRunFailsOversizedFiles(t *testing.T) {
 	big := deployment("big", "127.0.0.1:1/big:1.0.0") + "# " + strings.Repeat("x", 4096) + "\n"
 	dir := initGitRepo(t, map[string]string{
 		"big.yaml":   big,
 		"small.yaml": deployment("small", "127.0.0.1:1/small:1.0.0"),
 	})
 	results, _, err := imagesRunner([]config.Repo{{Name: "r", URL: dir}}, 1024).Run(context.Background())
-	if err != nil {
-		t.Fatalf("Run: %v", err)
-	}
-	if len(results) != 1 || results[0].Dependency != "127.0.0.1:1/small" {
-		t.Errorf("results = %+v, want the file over the cap skipped", results)
+	if err == nil || len(results) != 0 || errkind.Of(err) != errkind.TooLarge {
+		t.Fatalf("partial scan: %v %v", results, err)
 	}
 }
 

@@ -96,8 +96,19 @@ type RepoSkipped struct {
 	Skipped []extractor.SkippedRef `json:"skipped"`
 }
 
+// RepoView is a repository's latest scan and the runs before it, newest first.
+type RepoView struct {
+	Repo            string        `json:"repo"`
+	Phase           string        `json:"phase"`
+	LastScanAt      time.Time     `json:"last_scan_at"`
+	DurationSeconds float64       `json:"duration_seconds"`
+	Counts          report.Counts `json:"counts"`
+	History         []report.Run  `json:"history,omitempty"`
+}
+
 // Status is what the UI polls.
 type Status struct {
+	ReportsStale     bool          `json:"reports_stale,omitempty"`
 	Scanning         bool          `json:"scanning"`
 	TriggerAvailable bool          `json:"trigger_available"`
 	LastScanAt       *time.Time    `json:"last_scan_at,omitempty"`
@@ -107,12 +118,14 @@ type Status struct {
 	LastErrorKind    errkind.Kind  `json:"last_error_kind,omitempty"`
 	RepoErrors       []FailedRepo  `json:"repo_errors,omitempty"`
 	RepoSkipped      []RepoSkipped `json:"repo_skipped,omitempty"`
+	Repositories     []RepoView    `json:"repositories,omitempty"`
 	Version          string        `json:"version"`
 }
 
 func (h *Handler) status(w http.ResponseWriter, r *http.Request) {
 	snap := h.Snapshot()
 	st := Status{
+		ReportsStale:     snap.Stale,
 		Scanning:         h.Trigger.Running(r.Context()),
 		TriggerAvailable: h.Trigger.Available(),
 		ResultCount:      len(snap.Deps),
@@ -120,6 +133,8 @@ func (h *Handler) status(w http.ResponseWriter, r *http.Request) {
 	}
 	var msgs []string
 	for _, rs := range snap.Repos {
+		st.Repositories = append(st.Repositories, RepoView{Repo: rs.Status.Repo, Phase: rs.Status.Phase, LastScanAt: rs.Status.LastScanTime.Time,
+			DurationSeconds: rs.Status.DurationSeconds, Counts: rs.Status.Counts, History: rs.Status.History})
 		if t := rs.Status.LastScanTime.Time; st.LastScanAt == nil || t.After(*st.LastScanAt) {
 			st.LastScanAt = &t
 		}

@@ -94,8 +94,7 @@ func TestStaticAssetsServed(t *testing.T) {
 		{"/assets/theme.js", "text/javascript"},
 		{"/assets/icons/search.svg", "image/svg+xml"},
 		{"/assets/logos/helm.svg", "image/svg+xml"},
-		{"/fonts/roboto-latin-var.woff2", "font/woff2"},
-		{"/fonts/roboto-mono-latin-var.woff2", "font/woff2"},
+		{"/fonts/ibm-plex-sans-latin-var.woff2", "font/woff2"},
 	}
 	mux := newTestMux(report.Snapshot{}, fakeTrigger{})
 
@@ -243,30 +242,42 @@ func TestStatusReportsSkippedRefs(t *testing.T) {
 	}
 }
 
-// TestRepoViewShowsSkippedRefs: the repository view names the recorded skips instead of leaving them silent.
-func TestRepoViewShowsSkippedRefs(t *testing.T) {
-	js := readUI(t, "ui/app.js")
-	start := strings.Index(js, "function renderByRepository(rows)")
-	if start < 0 {
-		t.Fatal("renderByRepository not found in app.js")
-	}
-	body := js[start:]
-	end := strings.Index(body, "\n}")
-	if end < 0 {
-		t.Fatal("renderByRepository is not a function")
-	}
-	body = body[:end]
-	if !strings.Contains(body, "repoSkipped") || !strings.Contains(body, "repo-skipped") {
-		t.Error("renderByRepository does not surface status.repo_skipped")
+// TestReposPageShowsFailuresAndSkips: the repositories page names a failed scan and every recorded skip instead of leaving them silent.
+func TestReposPageShowsFailuresAndSkips(t *testing.T) {
+	body := funcBody(t, readUI(t, "ui/app.js"), "function reposPage()")
+	for _, want := range []string{"repoError(r.repo)", "errLabel(err.kind)", "repoSkipped(r.repo)", "s.reason"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("reposPage does not use %s", want)
+		}
 	}
 }
 
-// TestRepoCardsShowFailedScans: the repository view carries the rail's error dot, so a failed scan is visible where its repository is listed.
-func TestRepoCardsShowFailedScans(t *testing.T) {
+// TestIncompleteScansAreMarked: a failed repository adds nothing to a scan's figures, so its lower column must not read as an improvement.
+func TestIncompleteScansAreMarked(t *testing.T) {
 	js := readUI(t, "ui/app.js")
-	body := funcBody(t, js, "function renderByRepository(rows)")
-	if !strings.Contains(body, "repoError") || !strings.Contains(body, "fail-dot") {
-		t.Error("renderByRepository does not mark a repository whose latest scan failed")
+	if !strings.Contains(funcBody(t, js, "function scans()"), "run.phase !== 'Succeeded'") {
+		t.Error("scans does not record which repositories failed")
+	}
+	if !strings.Contains(funcBody(t, js, "function chartHTML(key)"), "is-partial") {
+		t.Error("the chart draws an incomplete scan like a complete one")
+	}
+}
+
+// TestStatusCarriesRepositories: the repositories and history pages are drawn from each repository's latest scan and runs.
+func TestStatusCarriesRepositories(t *testing.T) {
+	at := metav1.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC)
+	snap := report.Snapshot{Repos: []report.RepositoryScan{{Status: report.RepoStatus{Repo: "homelab", Phase: report.PhaseSucceeded, LastScanTime: at,
+		DurationSeconds: 33, Counts: report.Counts{Checked: 87, Outdated: 12}, History: []report.Run{{Time: at, Phase: report.PhaseSucceeded, Counts: report.Counts{Checked: 87}}}}}}}
+	var got Status
+	if err := json.Unmarshal(get(newTestMux(snap, fakeTrigger{}), http.MethodGet, "/api/status").Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Repositories) != 1 {
+		t.Fatalf("repositories = %+v, want homelab", got.Repositories)
+	}
+	r := got.Repositories[0]
+	if r.Repo != "homelab" || r.Phase != report.PhaseSucceeded || !r.LastScanAt.Equal(at.Time) || r.DurationSeconds != 33 || r.Counts.Outdated != 12 || len(r.History) != 1 || r.History[0].Counts.Checked != 87 {
+		t.Errorf("repository = %+v, want the stored scan and its history", r)
 	}
 }
 
@@ -279,10 +290,12 @@ func TestFiltersSurviveTheUrl(t *testing.T) {
 	if !strings.Contains(js, "applyHash(); render();") {
 		t.Error("hashchange does not restore the URL state")
 	}
-	for _, want := range []string{"view=", "cat=", "repo=", "scope=", "tile=", "q=", "dep="} {
-		if !strings.Contains(js, want) {
-			t.Errorf("the URL state does not carry %s", want)
-		}
+	parts := funcBody(t, js, "function hashParts()")
+	if !strings.Contains(parts, "view=") || !strings.Contains(parts, "Object.keys(filters)") {
+		t.Error("the URL state does not carry the page and every filter")
+	}
+	if !strings.Contains(funcBody(t, js, "function linkURL(key)"), "dep=") {
+		t.Error("the URL state does not carry the open dependency")
 	}
 }
 
@@ -413,46 +426,18 @@ func readUI(t *testing.T, name string) string {
 	return string(b)
 }
 
-// TestSummaryFiguresMatchTheTileFilters: CHIPS and TILES must name exactly the same filters — a chip's key is read by both the click handler and the counts.
-func TestSummaryFiguresMatchTheTileFilters(t *testing.T) {
-	html := readUI(t, "ui/index.html")
-	js := readUI(t, "ui/app.js")
-
-	if !strings.Contains(html, `id="stats"`) {
-		t.Fatal("index.html has no chip container for app.js to draw into")
+// TestEveryStatusHasAColour: lists, filters and charts share the STATUS table, and a key without a colour would draw an invisible segment.
+func TestEveryStatusHasAColour(t *testing.T) {
+	js, css := readUI(t, "ui/app.js"), readUI(t, "ui/tokens.css")
+	table := js[strings.Index(js, "const STATUS = ["):]
+	table = table[:strings.Index(table, "];")]
+	keys := regexp.MustCompile(`key: '([a-z]+)'`).FindAllStringSubmatch(table, -1)
+	if len(keys) < 5 {
+		t.Fatalf("STATUS holds %d entries; expected the dashboard's set", len(keys))
 	}
-	if !strings.Contains(js, `data-tile="${c.key}"`) {
-		t.Fatal("renderChips does not draw the chip's data-tile attribute")
-	}
-
-	tiles := map[string]bool{}
-	table := js[strings.Index(js, "const TILES = {"):]
-	table = table[:strings.Index(table, "};")]
-	for _, line := range strings.Split(table, "\n") {
-		key, _, found := strings.Cut(strings.TrimSpace(line), ":")
-		if found && regexp.MustCompile(`^[a-z]+$`).MatchString(key) {
-			tiles[key] = true
-		}
-	}
-	if len(tiles) < 2 {
-		t.Fatalf("TILES holds %d filters; expected the summary's set", len(tiles))
-	}
-
-	chips := map[string]bool{}
-	chipTable := js[strings.Index(js, "const CHIPS = ["):]
-	chipTable = chipTable[:strings.Index(chipTable, "];")]
-	for _, m := range regexp.MustCompile(`key: '([a-z]+)'`).FindAllStringSubmatch(chipTable, -1) {
-		chips[m[1]] = true
-	}
-
-	for key := range tiles {
-		if !chips[key] {
-			t.Errorf("TILES filters by %q, which CHIPS draws no chip for", key)
-		}
-	}
-	for key := range chips {
-		if !tiles[key] {
-			t.Errorf("CHIPS draws the %q chip, which TILES does not filter by", key)
+	for _, m := range keys {
+		if !strings.Contains(css, ".is-"+m[1]+" { --status:") {
+			t.Errorf("tokens.css gives the status %q no colour", m[1])
 		}
 	}
 }
@@ -559,11 +544,11 @@ func TestAckedRowsDim(t *testing.T) {
 	}
 }
 
-// TestRowsCarryTheirActions: every row offers a copy-link button, and the keyboard walks the rows with j/k and Enter without stealing it from a focused summary.
+// TestRowsCarryTheirActions: the details offer a copy-link button, and the keyboard walks the rows with j/k and Enter without stealing it from a focused summary.
 func TestRowsCarryTheirActions(t *testing.T) {
 	js := readUI(t, "ui/app.js")
-	if !strings.Contains(funcBody(t, js, "function rowHTML(g)"), "copy-link") {
-		t.Error("rowHTML has no copy-link action")
+	if !strings.Contains(funcBody(t, js, "function drawerHTML(it)"), "data-copy-link") {
+		t.Error("drawerHTML has no copy-link action")
 	}
 	for _, want := range []string{"function moveCursor", "function enterCursor", "is-cursor"} {
 		if !strings.Contains(js, want) {
@@ -575,44 +560,82 @@ func TestRowsCarryTheirActions(t *testing.T) {
 	}
 }
 
-// TestSortPrefersOldestBehind: the toolbar offers the sort choice and the grouping honours the stored preference.
-func TestSortPrefersOldestBehind(t *testing.T) {
-	js, html := readUI(t, "ui/app.js"), readUI(t, "ui/index.html")
-	if !strings.Contains(html, `id="f-sort"`) {
-		t.Error("index.html has no sort control")
+// TestColumnsSort: every column offers its order, and the choice is remembered.
+func TestColumnsSort(t *testing.T) {
+	js := readUI(t, "ui/app.js")
+	if !strings.Contains(funcBody(t, js, "function tableHTML(cols, list)"), "data-sort=") {
+		t.Error("the table head has no sort control")
 	}
-	if !strings.Contains(js, "sortGroups") || !strings.Contains(js, "prefs.sort") {
-		t.Error("app.js does not sort by the stored preference")
+	values := funcBody(t, js, "const SORT_VALUE = {")
+	columns := funcBody(t, js, "const COLUMNS = {")
+	for _, m := range regexp.MustCompile(`(?m)^  ([a-z]+): \[`).FindAllStringSubmatch(columns, -1) {
+		if !strings.Contains(values, "\n  "+m[1]+": ") {
+			t.Errorf("the %s column cannot be sorted: SORT_VALUE has no entry", m[1])
+		}
 	}
-}
-
-// TestLongTablesKeepTheirHead: a table beyond STICKY_ROWS scrolls inside itself, so its header stays visible.
-func TestLongTablesKeepTheirHead(t *testing.T) {
-	js, css := readUI(t, "ui/app.js"), readUI(t, "ui/data.css")
-	if !strings.Contains(js, "is-long") || !strings.Contains(js, "STICKY_ROWS") {
-		t.Error("tableHTML does not mark long tables")
-	}
-	if !strings.Contains(css, "position: sticky") {
-		t.Error("data.css does not make the long table head sticky")
+	if !strings.Contains(funcBody(t, js, "function sortItems(list)"), "prefs.sort") {
+		t.Error("sortItems does not honour the stored choice")
 	}
 }
 
-// TestDeepLinkScrollsToTheRow: a deep-linked dependency comes to the top of the view after the first render and after a hash change, clear of the sticky chrome.
+// TestUpdatesComeFirst: the statuses open with the updates, and review opens with updates before any other list.
+func TestUpdatesComeFirst(t *testing.T) {
+	js := readUI(t, "ui/app.js")
+	if !regexp.MustCompile(`const STATUS = \[\s+{ key: 'major'.*\s+{ key: 'minor'.*\s+{ key: 'patch'.*\s+{ key: 'update'`).MatchString(js) {
+		t.Error("STATUS does not open with the updates")
+	}
+	body := funcBody(t, js, "function listPage()")
+	if !strings.Contains(js, "let view = 'updates'") || !strings.Contains(js, "? 'all' : 'updates'") || !strings.Contains(body, "tableHTML(") || strings.Index(body, "tableHTML(") > strings.Index(body, "locationsHTML(") {
+		t.Error("review must open with updates first")
+	}
+}
+
+// TestExportNeutralisesFormulas: dependency names come from scanned repositories, and a spreadsheet runs a cell that starts like a formula.
+func TestExportNeutralisesFormulas(t *testing.T) {
+	if !strings.Contains(funcBody(t, readUI(t, "ui/app.js"), "function exportCSV()"), `replace(/^[=+\-@\t\r]/, "'$&")`) {
+		t.Error("exportCSV writes a formula-like cell as it is")
+	}
+}
+
+// TestNoStyleAttributes: style-src 'self' drops a style attribute in silence, so script sets a property instead.
+func TestNoStyleAttributes(t *testing.T) {
+	for _, name := range []string{"ui/index.html", "ui/app.js"} {
+		if strings.Contains(readUI(t, name), `style="`) {
+			t.Errorf("%s writes a style attribute, which style-src 'self' refuses", name)
+		}
+	}
+}
+
+// TestDeepLinkScrollsToTheRow: a deep-linked dependency comes into view after the first render and after a hash change, clear of the sticky bar.
 func TestDeepLinkScrollsToTheRow(t *testing.T) {
 	js, css := readUI(t, "ui/app.js"), readUI(t, "ui/data.css")
 	if !strings.Contains(js, "function revealOpen") {
 		t.Error("app.js has no revealOpen")
 	}
-	if !strings.Contains(js, "paintCursor('start')") {
-		t.Error("the deep-linked row is not scrolled to the start of the view")
+	if !strings.Contains(js, "paintCursor('center')") {
+		t.Error("the deep-linked row is not scrolled into view")
 	}
 	if !strings.Contains(js, "applyHash(); render(); revealOpen();") {
 		t.Error("the hashchange listener does not reveal the deep-linked row")
 	}
-	if !strings.Contains(js, "await loadResults();\n  revealOpen();") {
+	if !strings.Contains(js, "await loadResults();\n  if (linked) revealOpen();") {
 		t.Error("the first render does not reveal the deep-linked row")
 	}
 	if !strings.Contains(css, "scroll-margin-top") {
-		t.Error("rows do not clear the sticky app bar and table head when scrolled to")
+		t.Error("rows do not clear the sticky bar when scrolled to")
+	}
+}
+
+func TestStatusWarnsOnStaleSnapshot(t *testing.T) {
+	body := get(newTestMux(report.Snapshot{Stale: true}, fakeTrigger{}), http.MethodGet, "/api/status").Body.String()
+	if !strings.Contains(body, `"reports_stale":true`) {
+		t.Fatal(body)
+	}
+}
+
+func TestPollWaitsForResultsAndRetries(t *testing.T) {
+	js := readUI(t, "ui/app.js")
+	if strings.Contains(js, "setInterval(") || !strings.Contains(js, "if (await loadResults()) awaitingReports = 0") || !strings.Contains(js, "status.reports_stale") {
+		t.Fatal("polls must be serialized, report stale reads and retry failed result loads")
 	}
 }

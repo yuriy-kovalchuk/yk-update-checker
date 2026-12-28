@@ -8,7 +8,8 @@ RUN --mount=type=cache,target=/root/.cache/go-build \
     go mod download
 COPY . .
 ARG VERSION=dev COMMIT=unknown BUILD_DATE=unknown
-ARG TARGETOS=linux TARGETARCH=amd64
+ARG TARGETOS
+ARG TARGETARCH
 RUN --mount=type=cache,target=/root/.cache/go-build \
     --mount=type=cache,target=/go/pkg/mod \
     CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} \

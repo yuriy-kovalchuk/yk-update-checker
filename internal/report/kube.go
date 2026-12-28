@@ -3,6 +3,9 @@ package report
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+
+	"github.com/yuriy-kovalchuk/yk-update-checker/internal/errkind"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -33,10 +36,10 @@ func (k Kube) PutRepositoryScan(ctx context.Context, rs *RepositoryScan) error {
 }
 
 // ListDependencies implements Backend.
-func (k Kube) ListDependencies(ctx context.Context, repoID string) ([]Dependency, error) {
+func (k Kube) ListDependencies(ctx context.Context, repo string) ([]Dependency, error) {
 	selector := ""
-	if repoID != "" {
-		selector = LabelRepoID + "=" + repoID
+	if repo != "" {
+		selector = LabelRepoID + "=" + RepoID(repo)
 	}
 	return list[Dependency](ctx, k, dependencies, selector)
 }
@@ -47,17 +50,17 @@ func (k Kube) PutDependency(ctx context.Context, d *Dependency) error {
 }
 
 // DeleteRepositoryScan implements Backend.
-func (k Kube) DeleteRepositoryScan(ctx context.Context, name string) error {
-	return k.delete(ctx, repoScans, name)
+func (k Kube) DeleteRepositoryScan(ctx context.Context, name, version string) error {
+	return k.delete(ctx, repoScans, name, version)
 }
 
 // DeleteDependency implements Backend.
-func (k Kube) DeleteDependency(ctx context.Context, name string) error {
-	return k.delete(ctx, dependencies, name)
+func (k Kube) DeleteDependency(ctx context.Context, name, version string) error {
+	return k.delete(ctx, dependencies, name, version)
 }
 
-func (k Kube) delete(ctx context.Context, gvr schema.GroupVersionResource, name string) error {
-	err := k.Client.Resource(gvr).Namespace(k.Namespace).Delete(ctx, name, metav1.DeleteOptions{})
+func (k Kube) delete(ctx context.Context, gvr schema.GroupVersionResource, name, version string) error {
+	err := k.Client.Resource(gvr).Namespace(k.Namespace).Delete(ctx, name, metav1.DeleteOptions{Preconditions: &metav1.Preconditions{ResourceVersion: &version}})
 	if apierrors.IsNotFound(err) {
 		return nil
 	}
@@ -90,26 +93,46 @@ func (k Kube) apply(ctx context.Context, gvr schema.GroupVersionResource, kind, 
 	if err != nil {
 		return err
 	}
+	live := cur.GetLabels()
+	if owner := live[LabelInstance]; owner != "" && owner != labels[LabelInstance] {
+		return errkind.Wrap(errkind.Unsupported, fmt.Errorf("%s %q belongs to release %q", kind, name, owner))
+	}
+	if gvr == dependencies {
+		delete(labels, LabelAcknowledged)
+		if ack := live[LabelAcknowledged]; ack != "" {
+			if labels == nil {
+				labels = map[string]string{}
+			}
+			labels[LabelAcknowledged] = ack
+		}
+		u.SetLabels(labels)
+	}
 	u.SetResourceVersion(cur.GetResourceVersion())
 	_, err = res.Update(ctx, u, metav1.UpdateOptions{})
 	return err
 }
 
 func list[T any](ctx context.Context, k Kube, gvr schema.GroupVersionResource, selector string) ([]T, error) {
-	// ResourceVersion "0" is served from the API server's cache, not a quorum read from etcd.
-	l, err := k.Client.Resource(gvr).Namespace(k.Namespace).List(ctx, metav1.ListOptions{LabelSelector: selector, ResourceVersion: "0"})
-	if err != nil {
-		return nil, err
-	}
-	out := make([]T, 0, len(l.Items))
-	for _, item := range l.Items {
-		data, err := json.Marshal(item.Object)
+	res := k.Client.Resource(gvr).Namespace(k.Namespace)
+	opts := metav1.ListOptions{LabelSelector: selector, Limit: 500}
+	var out []T
+	for {
+		page, err := res.List(ctx, opts)
 		if err != nil {
 			return nil, err
 		}
-		if v, ok := decode[T](data, item.GetName()); ok {
-			out = append(out, v)
+		for _, item := range page.Items {
+			data, err := json.Marshal(item.Object)
+			if err != nil {
+				return nil, err
+			}
+			if v, ok := decode[T](data, item.GetName()); ok {
+				out = append(out, v)
+			}
+		}
+		opts.Continue = page.GetContinue()
+		if opts.Continue == "" {
+			return out, nil
 		}
 	}
-	return out, nil
 }

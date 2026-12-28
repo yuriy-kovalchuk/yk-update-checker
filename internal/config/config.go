@@ -51,6 +51,8 @@ type Config struct {
 	CheckImages *bool `yaml:"check_images"`
 	// CheckDockerfiles scans container build definitions (Dockerfile, Containerfile) for the base images in their FROM lines.
 	CheckDockerfiles *bool `yaml:"check_dockerfiles"`
+	// CheckTerraform scans Terraform configurations for provider versions pinned in required_providers. Nil (unset) means true.
+	CheckTerraform *bool `yaml:"check_terraform"`
 	// VerifyImageTags rejects image tags that look like a newer version but are not a release (stray nightly tags, aliases of old builds).
 	VerifyImageTags *bool `yaml:"verify_image_tags"`
 	// RegistryAuthFile is a Docker config file (.dockerconfigjson) with credentials for private registries.
@@ -66,6 +68,9 @@ func (c *Config) ImagesEnabled() bool { return c.CheckImages == nil || *c.CheckI
 func (c *Config) DockerfilesEnabled() bool {
 	return c.CheckDockerfiles == nil || *c.CheckDockerfiles
 }
+
+// TerraformEnabled reports whether Terraform provider checks are enabled.
+func (c *Config) TerraformEnabled() bool { return c.CheckTerraform == nil || *c.CheckTerraform }
 
 // VerifyImageTagsEnabled reports whether candidate image tags are verified before they are reported as updates.
 func (c *Config) VerifyImageTagsEnabled() bool {

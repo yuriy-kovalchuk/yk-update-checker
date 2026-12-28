@@ -3,10 +3,11 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
 <title>Update Checker</title>
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
-<!-- Not deferred: it sets data-theme and data-rail before the stylesheet paints, so a dark choice never flashes light. -->
 <script src="/assets/theme.js"></script>
+<link rel="preload" href="/fonts/ibm-plex-sans-latin-var.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/assets/tokens.css">
 <link rel="stylesheet" href="/assets/icons.css">
 <link rel="stylesheet" href="/assets/layout.css">
@@ -17,102 +18,41 @@
 </head>
 <body>
 
-<header class="appbar">
-  <button class="icon-btn" type="button" data-rail-toggle aria-label="Collapse navigation" title="Collapse navigation"><span class="icon i-menu"></span></button>
-  <span class="brand">
-    <span class="brand-mark" aria-hidden="true">
-      <svg width="20" height="20" viewBox="0 0 24 24">
-        <path class="mark-arrow" d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/>
-        <path class="mark-arrow" d="M21 3v5h-5"/>
-        <path class="mark-check" d="M8.2 12.4l2.9 2.9 5.2-5.8"/>
-      </svg>
-    </span>
-    <span class="brand-name">Update Checker</span>
-    <span class="chip version" id="version-text">v?</span>
-  </span>
-  <div class="spacer"></div>
-  <!-- aria-live sits here, not on the polled lists, which re-render wholesale every poll. -->
-  <span class="pill" id="status-chip" role="status" aria-live="polite">
-    <span class="pill-dot"></span><span>connecting</span>
-  </span>
+<header class="topbar"><div class="wrap">
+  <div class="brand"><img width="32" height="32" src="/favicon.svg" alt="">Update Checker</div>
+  <nav id="nav" aria-label="Pages"></nav>
+  <label class="search">
+    <span class="icon i-search"></span>
+    <input id="q" type="search" placeholder="Search dependencies" aria-label="Search dependencies" autocomplete="off" spellcheck="false">
+    <kbd>/</kbd>
+  </label>
   <details class="menu" id="theme-menu">
-    <summary class="icon-btn" aria-label="Appearance" title="Appearance"><span class="icon i-contrast"></span></summary>
-    <div class="menu-panel" role="menu">
-      <div class="menu-label">Theme</div>
-      <button class="menu-item" type="button" data-theme-set="system" aria-checked="true"><span class="icon i-contrast"></span>System</button>
-      <button class="menu-item" type="button" data-theme-set="light" aria-checked="false"><span class="icon i-light_mode"></span>Light</button>
-      <button class="menu-item" type="button" data-theme-set="dark" aria-checked="false"><span class="icon i-dark_mode"></span>Dark</button>
-      <div class="menu-sep"></div>
-      <button class="menu-item" type="button" data-rail-set aria-checked="false"><span class="icon i-menu"></span>Collapsed navigation</button>
+    <summary class="btn is-icon" aria-label="Appearance" title="Appearance"><span class="icon i-contrast"></span></summary>
+    <div class="menu-panel" role="group" aria-label="Theme">
+      <button class="menu-item" type="button" data-theme-set="system" aria-pressed="true"><span class="icon i-contrast"></span>System</button>
+      <button class="menu-item" type="button" data-theme-set="light" aria-pressed="false"><span class="icon i-light_mode"></span>Light</button>
+      <button class="menu-item" type="button" data-theme-set="dark" aria-pressed="false"><span class="icon i-dark_mode"></span>Dark</button>
     </div>
   </details>
-</header>
+</div></header>
+<main class="wrap">
+  <div class="title">
+    <h1 id="heading">Dependency review</h1>
+  <span class="scan-times">Last scan <b id="last-scan-text">never</b><span id="last-success" hidden>, last success <b id="last-success-text">never</b></span></span>
+  <span class="pill" id="status-chip" role="status" aria-live="polite">Connecting</span>
+  <button class="btn is-primary" id="scan-btn" type="button" hidden><span class="icon i-refresh"></span>Run scan</button>
+  </div>
+  <div class="alert" id="stale" role="status" hidden></div>
+  <div class="alert" id="scan-error" role="status" aria-live="polite" hidden><span class="icon i-error"></span><span id="scan-error-text"></span></div>
+  <div id="page"><p class="empty">Loading results</p></div>
+  <footer class="keys">
+    <span><kbd>/</kbd> search</span><span><kbd>j</kbd> <kbd>k</kbd> move</span><span><kbd>Enter</kbd> details</span><span><kbd>Esc</kbd> close</span><span><kbd>r</kbd> scan</span>
+    <span id="health"></span><span id="version-text"></span><a href="/metrics">Metrics</a>
+  </footer>
+</main>
 
-<div class="shell">
-  <nav class="rail" aria-label="Sections">
-    <div class="group">Views</div>
-    <button class="rail-item" type="button" data-view="attention" aria-pressed="true">
-      <span class="icon i-bolt"></span><span>Needs attention</span>
-    </button>
-    <button class="rail-item" type="button" data-view="category" aria-pressed="false">
-      <span class="icon i-category"></span><span>By category</span>
-    </button>
-    <button class="rail-item" type="button" data-view="repo" aria-pressed="false">
-      <span class="icon i-inventory"></span><span>By repository</span>
-    </button>
-
-    <div class="group">Reference kind</div>
-    <button class="rail-item" type="button" data-cat="" aria-pressed="true">
-      <span class="icon i-inventory"></span><span>All references</span><span class="count" id="c-all"></span>
-    </button>
-    <!-- app.js fills the kind links from CATS; each carries its count of available updates. -->
-    <div class="rail-kinds" id="kind-links"></div>
-
-    <!-- app.js fills this from the results: one link per repository, hidden until there are any. -->
-    <div class="group" id="repo-group" hidden>Repositories</div>
-    <div class="rail-kinds" id="repo-links"></div>
-
-    <div class="group">Monitoring</div>
-    <a class="rail-item" href="/metrics"><span class="icon i-timeline"></span><span>Metrics</span></a>
-  </nav>
-
-  <main>
-    <div class="pagehead">
-      <h1>Dependency updates</h1>
-      <p class="sub">
-        <span id="meta-scope">all repositories</span>
-        <span class="meta-item"><span class="icon i-schedule"></span>last scan <b id="last-scan-text">never</b></span>
-        <span class="meta-item"><span class="icon i-check_circle"></span>last success <b id="last-success-text">never</b></span>
-      </p>
-      <div class="spacer"></div>
-      <button class="btn" id="scan-btn" type="button" title="trigger a scan now (keyboard: r)" hidden>
-        <span class="icon i-refresh"></span><span>Scan now</span><kbd>r</kbd>
-      </button>
-    </div>
-
-    <!-- Present from page load: an aria-live announcement only fires for a region that already exists. -->
-    <div class="alert alert-error" id="scan-error" role="status" aria-live="polite" hidden><span id="scan-error-text"></span></div>
-
-    <div class="toolbar">
-      <label class="search">
-        <span class="icon i-search"></span>
-        <input id="q" type="search" placeholder="Filter by name, workload or file" aria-label="Filter results" autocomplete="off" spellcheck="false">
-        <kbd>/</kbd>
-      </label>
-      <label class="filter"><span>Scope</span><select id="f-scope" data-default aria-label="update scope"><option value="">any scope</option><option value="major">major</option><option value="minor">minor</option><option value="patch">patch</option><option value="unknown">unknown</option></select></label>
-      <label class="filter"><span>Sort</span><select id="f-sort" data-default aria-label="sort"><option value="urgency">urgency</option><option value="age">oldest behind</option></select></label>
-      <div class="spacer"></div>
-      <span class="toolbar-count" id="shown-count" aria-live="polite"></span>
-    </div>
-
-    <!-- Material filter chips: app.js draws one per TILES filter from its CHIPS table. -->
-    <div class="chip-row" id="stats" role="group" aria-label="Filter by state"></div>
-
-    <div id="tables"></div>
-
-  </main>
-</div>
-
+<aside class="drawer" id="drawer" aria-label="Dependency details" hidden></aside>
+<div class="tip" id="tip" aria-hidden="true"></div>
 <div class="toasts" id="toasts" aria-live="polite"></div>
 
 </body>

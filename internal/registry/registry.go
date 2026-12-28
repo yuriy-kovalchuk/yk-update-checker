@@ -23,6 +23,10 @@ type IndexCache struct {
 	mu      sync.RWMutex
 	indexes map[string]cached[*helmIndex]
 	tags    map[string]cached[[]string]
+	// tfLatest memoizes the newest stable version the Terraform registry serves, per provider source.
+	tfLatest map[string]cached[string]
+	// terraformBase is the Terraform registry the provider version list is fetched from; tests point it at a stub.
+	terraformBase string
 
 	// image look-ups: check outcome, manifest/config metadata, vendor tag reports, referrers and the authenticated client per repository.
 	imgChecks  map[string]cached[ImageInfo]
@@ -51,17 +55,19 @@ type IndexCache struct {
 // NewIndexCache creates an empty IndexCache.
 func NewIndexCache(opts ...CacheOption) *IndexCache {
 	c := &IndexCache{
-		indexes:    make(map[string]cached[*helmIndex]),
-		tags:       make(map[string]cached[[]string]),
-		imgChecks:  make(map[string]cached[ImageInfo]),
-		imgMetas:   make(map[string]cached[imageMeta]),
-		imgDates:   make(map[string]cached[tagDates]),
-		imgInfos:   make(map[string]cached[tagInfo]),
-		imgRefs:    make(map[string]cached[int]),
-		imgSigs:    make(map[string]cached[sigStatus]),
-		imgClients: make(map[string]*http.Client),
-		verifyTags: true,
-		fetchSem:   make(chan struct{}, maxConcurrentIndexFetches),
+		indexes:       make(map[string]cached[*helmIndex]),
+		tags:          make(map[string]cached[[]string]),
+		tfLatest:      make(map[string]cached[string]),
+		terraformBase: "https://" + terraformRegistry,
+		imgChecks:     make(map[string]cached[ImageInfo]),
+		imgMetas:      make(map[string]cached[imageMeta]),
+		imgDates:      make(map[string]cached[tagDates]),
+		imgInfos:      make(map[string]cached[tagInfo]),
+		imgRefs:       make(map[string]cached[int]),
+		imgSigs:       make(map[string]cached[sigStatus]),
+		imgClients:    make(map[string]*http.Client),
+		verifyTags:    true,
+		fetchSem:      make(chan struct{}, maxConcurrentIndexFetches),
 
 		limits:    defaultLimits(),
 		transport: policyTransport{next: http.DefaultTransport},

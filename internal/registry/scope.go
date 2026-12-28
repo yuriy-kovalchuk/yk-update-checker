@@ -1,6 +1,10 @@
 package registry
 
-import "github.com/Masterminds/semver/v3"
+import (
+	"strings"
+
+	"github.com/Masterminds/semver/v3"
+)
 
 // Bump sizes reported for an available update.
 const (
@@ -44,6 +48,25 @@ func ImageScope(current, latest string) string {
 		return BumpUnknown
 	}
 	return bumpOf(group(cand.Core, 0), group(cur.Core, 0), group(cand.Core, 1), group(cur.Core, 1))
+}
+
+// TerraformScope classifies the bump from the oldest version a constraint names to latest; a constraint with only an exclusive bound names none.
+func TerraformScope(constraint, latest string) string {
+	oldest := ""
+	for _, part := range strings.Split(constraint, ",") {
+		part = strings.TrimSpace(part)
+		if strings.HasPrefix(part, "!=") || (strings.HasPrefix(part, "<") && !strings.HasPrefix(part, "<=")) {
+			continue
+		}
+		v := strings.TrimSpace(strings.TrimLeft(part, "~<>= "))
+		if oldest == "" || IsNewerChart(oldest, v) {
+			oldest = v
+		}
+	}
+	if oldest == "" {
+		return BumpUnknown
+	}
+	return ChartScope(oldest, latest)
 }
 
 // bumpOf names the first version group that differs.

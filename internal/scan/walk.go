@@ -1,52 +1,80 @@
 package scan
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"io/fs"
-	"log/slog"
 	"os"
 	"path/filepath"
-	"slices"
 
+	"github.com/yuriy-kovalchuk/yk-update-checker/internal/errkind"
 	"github.com/yuriy-kovalchuk/yk-update-checker/internal/extractor"
 )
 
-// collectFiles walks root once, reading each scannable file once.
-func collectFiles(root string, extractors []extractor.Extractor, maxBytes int64) []*extractor.File {
-	var matched []*extractor.File
+type deferredExtractor interface {
+	Defer(*extractor.File) func() ([]extractor.Ref, []extractor.SkippedRef)
+}
+
+type checks struct {
+	late    []func() error
+	pending []pendingCheck
+	skipped []extractor.SkippedRef
+	limit   int
+}
+
+func (c *checks) add(base pendingCheck, refs []extractor.Ref, skips []extractor.SkippedRef) error {
+	if c.limit > 0 && len(c.pending)+len(refs) > c.limit {
+		return errkind.Wrap(errkind.TooLarge, fmt.Errorf("more than %d references in repository", c.limit))
+	}
+	for _, ref := range refs {
+		base.ref = ref
+		c.pending = append(c.pending, base)
+	}
+	if len(skips) > 0 {
+		c.skipped = capSkips(append(c.skipped, skips...))
+	}
+	return nil
+}
+
+// collect releases each file immediately and resolves cross-file references after the walk.
+func (r *Runner) collect(ctx context.Context, source, repoDir, root string) (checks, error) {
+	exs := r.opts.NewExtractors()
+	c := checks{limit: r.opts.MaxReferences}
+
 	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		if err != nil {
-			slog.Warn("skipping unreadable path", "path", path, "error", err)
+			return errkind.Wrap(errkind.Other, fmt.Errorf("cannot walk repository path %q", filepath.Base(path)))
+		}
+		if !d.Type().IsRegular() || !extractor.IsScannable(path) {
 			return nil
 		}
-		if d.IsDir() || !extractor.IsScannable(path) {
-			return nil
-		}
-		if !d.Type().IsRegular() {
-			slog.Warn("skipping non-regular file", "path", path, "type", d.Type().String())
-			return nil
-		}
-		content, err := readCapped(path, maxBytes)
+		rel, err := filepath.Rel(repoDir, path)
 		if err != nil {
-			slog.Warn("skipping file", "path", path, "error", err)
-			return nil
+			return errkind.Wrap(errkind.Other, fmt.Errorf("cannot resolve repository path"))
 		}
-		f := extractor.NewFile(path, content)
-		for _, ex := range extractors {
-			if err := ex.PrepareFile(f); err != nil {
-				slog.Warn("extractor prepare failed", "type", ex.Type(), "file", path, "error", err)
-			}
+		content, err := readCapped(path, r.opts.MaxFileBytes)
+		if err != nil {
+			return errkind.Wrap(errkind.Of(err), fmt.Errorf("cannot read %q (%s)", rel, errkind.Of(err)))
 		}
-		if slices.ContainsFunc(extractors, func(ex extractor.Extractor) bool { return ex.Match(f) }) {
-			matched = append(matched, f)
-		}
-		return nil
+		return c.extract(exs, source, rel, extractor.NewFile(path, content))
 	})
 	if err != nil {
-		slog.Warn("walk dir failed", "root", root, "error", err)
+		return checks{}, err
 	}
-	return matched
+	for _, resolve := range c.late {
+		if err := ctx.Err(); err != nil {
+			return checks{}, err
+		}
+		if err := resolve(); err != nil {
+			return checks{}, err
+		}
+	}
+	c.late = nil
+	return c, nil
 }
 
 // readCapped reads a file of at most maxBytes, refusing a larger one rather than truncating it (a truncated manifest parses into the wrong references).
@@ -61,7 +89,7 @@ func readCapped(path string, maxBytes int64) ([]byte, error) {
 		return nil, err
 	}
 	if int64(len(content)) > maxBytes {
-		return nil, fmt.Errorf("larger than the %d byte limit for a repository file", maxBytes)
+		return nil, errkind.Wrap(errkind.TooLarge, fmt.Errorf("larger than %d bytes", maxBytes))
 	}
 	return content, nil
 }
@@ -80,11 +108,11 @@ func capSkips(skipped []extractor.SkippedRef) []extractor.SkippedRef {
 	for _, s := range skipped {
 		k := skipKey{s.Name, s.Reason}
 		if n, ok := counts[k]; ok {
-			counts[k] = n + 1
+			counts[k] = n + max(1, s.Count)
 			continue
 		}
 		if len(order) < MaxSkippedRefs {
-			counts[k] = 1
+			counts[k] = max(1, s.Count)
 			order = append(order, k)
 		}
 	}
@@ -95,30 +123,31 @@ func capSkips(skipped []extractor.SkippedRef) []extractor.SkippedRef {
 	return out
 }
 
-// extractChecks runs the matching extractors over files and turns every reference into a pending version check.
-func extractChecks(source, repoDir string, files []*extractor.File, extractors []extractor.Extractor) ([]pendingCheck, []extractor.SkippedRef) {
-	var pending []pendingCheck
-	var skipped []extractor.SkippedRef
-	for i, f := range files {
-		rel, err := filepath.Rel(repoDir, f.Path)
+func (c *checks) extract(exs []extractor.Extractor, source, rel string, f *extractor.File) error {
+	for _, ex := range exs {
+		if err := ex.PrepareFile(f); err != nil {
+			return errkind.Wrap(errkind.Other, fmt.Errorf("cannot prepare %s file %q", ex.Type(), rel))
+		}
+		if !ex.Match(f) {
+			continue
+		}
+		base := pendingCheck{source: source, path: filepath.ToSlash(rel), exType: ex.Type()}
+		if deferred, ok := ex.(deferredExtractor); ok {
+			resolve := deferred.Defer(f)
+			c.late = append(c.late, func() error {
+				refs, skips := resolve()
+				return c.add(base, refs, skips)
+			})
+			continue
+		}
+		chart, refs, skips, err := ex.Extract(f)
 		if err != nil {
-			rel = f.Path
+			return errkind.Wrap(errkind.Other, fmt.Errorf("cannot parse %s file %q", ex.Type(), rel))
 		}
-		for _, ex := range extractors {
-			if !ex.Match(f) {
-				continue
-			}
-			chartName, refs, s, err := ex.Extract(f)
-			if err != nil {
-				slog.Warn("extract failed", "file", f.Path, "type", ex.Type(), "error", err)
-				continue
-			}
-			for _, ref := range refs {
-				pending = append(pending, pendingCheck{source: source, path: filepath.ToSlash(rel), chart: chartName, exType: ex.Type(), ref: ref})
-			}
-			skipped = append(skipped, s...)
+		base.chart = chart
+		if err := c.add(base, refs, skips); err != nil {
+			return err
 		}
-		files[i] = nil
 	}
-	return pending, skipped
+	return nil
 }

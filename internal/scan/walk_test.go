@@ -2,8 +2,11 @@ package scan
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"testing"
 
+	"github.com/yuriy-kovalchuk/yk-update-checker/internal/errkind"
 	"github.com/yuriy-kovalchuk/yk-update-checker/internal/extractor"
 )
 
@@ -54,5 +57,31 @@ func TestCapSkipsCapsAtMaxSkippedRefs(t *testing.T) {
 func TestCapSkipsEmpty(t *testing.T) {
 	if got := capSkips(nil); got != nil {
 		t.Errorf("capSkips(nil) = %+v, want nil", got)
+	}
+}
+
+func TestStreamingWalkResolvesLaterSourceAndEnforcesLimit(t *testing.T) {
+	dir := t.TempDir()
+	for name, body := range map[string]string{
+		"a.yaml": "kind: HelmRelease\nmetadata: {name: demo}\nspec:\n  chart:\n    spec:\n      chart: sample\n      version: 1.0.0\n      sourceRef: {kind: HelmRepository, name: remote}\n",
+		"b.yaml": "kind: HelmRepository\nmetadata: {name: remote}\nspec: {url: https://charts.example.com}\n",
+		"c.yaml": deployment("other", "localhost/other:1.0.0"),
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, limit := range []int{1, 2} {
+		r := NewRunner(RunnerOptions{MaxReferences: limit, NewExtractors: func() []extractor.Extractor {
+			return []extractor.Extractor{extractor.NewFluxCD(), extractor.NewImages()}
+		}})
+		c, err := r.collect(t.Context(), "repo", dir, dir)
+		if limit == 1 {
+			if errkind.Of(err) != errkind.TooLarge || len(c.pending) != 0 {
+				t.Fatalf("expected early rejection: %v", err)
+			}
+		} else if err != nil || len(c.pending) != 2 || c.pending[1].ref.Repository != "charts.example.com" {
+			t.Fatalf("expected two references, got %+v %v", c.pending, err)
+		}
 	}
 }

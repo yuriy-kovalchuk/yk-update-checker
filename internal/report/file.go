@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 
 	"github.com/yuriy-kovalchuk/yk-update-checker/internal/trigger"
@@ -19,7 +20,7 @@ func (f Files) path(kind, name string) string { return filepath.Join(f.Dir, kind
 
 // ListRepositoryScans implements Backend.
 func (f Files) ListRepositoryScans(_ context.Context) ([]RepositoryScan, error) {
-	return readAll[RepositoryScan](filepath.Join(f.Dir, "repositoryscans"))
+	return readAll[RepositoryScan](filepath.Join(f.Dir, "repositoryscans"), "")
 }
 
 // PutRepositoryScan implements Backend.
@@ -28,14 +29,20 @@ func (f Files) PutRepositoryScan(_ context.Context, rs *RepositoryScan) error {
 }
 
 // ListDependencies implements Backend.
-func (f Files) ListDependencies(_ context.Context, repoID string) ([]Dependency, error) {
-	all, err := readAll[Dependency](filepath.Join(f.Dir, "dependencies"))
+func (f Files) ListDependencies(_ context.Context, repo string) ([]Dependency, error) {
+	dir := filepath.Join(f.Dir, "dependencies")
+	if repo == "" {
+		return readAll[Dependency](dir, "")
+	}
+	repoID := RepoID(repo)
+	all, err := readAll[Dependency](dir, dependencyPrefix(repo))
 	out := all[:0]
 	for _, d := range all {
-		if repoID == "" || d.Labels[LabelRepoID] == repoID {
+		if d.Labels[LabelRepoID] == repoID {
 			out = append(out, d)
 		}
 	}
+	clear(all[len(out):])
 	return out, err
 }
 
@@ -45,12 +52,12 @@ func (f Files) PutDependency(_ context.Context, d *Dependency) error {
 }
 
 // DeleteRepositoryScan implements Backend.
-func (f Files) DeleteRepositoryScan(_ context.Context, name string) error {
+func (f Files) DeleteRepositoryScan(_ context.Context, name, _ string) error {
 	return remove(f.path("repositoryscans", name))
 }
 
 // DeleteDependency implements Backend.
-func (f Files) DeleteDependency(_ context.Context, name string) error {
+func (f Files) DeleteDependency(_ context.Context, name, _ string) error {
 	return remove(f.path("dependencies", name))
 }
 
@@ -80,8 +87,20 @@ func (f Files) Lock() (func(), error) {
 	return func() { _ = fh.Close() }, nil
 }
 
-func readAll[T any](dir string) ([]T, error) {
-	paths, _ := filepath.Glob(filepath.Join(dir, "*.json"))
+func readAll[T any](dir, prefix string) ([]T, error) {
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var paths []string
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), prefix) && strings.HasSuffix(entry.Name(), ".json") {
+			paths = append(paths, filepath.Join(dir, entry.Name()))
+		}
+	}
 	out := make([]T, 0, len(paths))
 	for _, p := range paths {
 		data, err := os.ReadFile(p)

@@ -66,6 +66,7 @@ type helmReleaseSpec struct {
 
 // helmReleaseResource is used during Extract to parse a HelmRelease manifest.
 type helmReleaseResource struct {
+	Kind     string          `yaml:"kind"`
 	Metadata objectMeta      `yaml:"metadata"`
 	Spec     helmReleaseSpec `yaml:"spec"`
 }
@@ -98,13 +99,13 @@ func (*FluxCD) Type() string { return "fluxcd" }
 
 // Match reports whether the file contains a HelmRelease resource.
 func (*FluxCD) Match(f *File) bool {
-	return bytes.Contains(f.Content, []byte("HelmRelease"))
+	return IsYAML(f.Path) && bytes.Contains(f.Content, []byte("HelmRelease"))
 }
 
 // PrepareFile collects HelmRepository/OCIRepository resources for cross-file HelmRelease sourceRef/chartRef resolution.
 func (f *FluxCD) PrepareFile(file *File) error {
-	if !bytes.Contains(file.Content, []byte("HelmRepository")) &&
-		!bytes.Contains(file.Content, []byte("OCIRepository")) {
+	if !IsYAML(file.Path) || (!bytes.Contains(file.Content, []byte("HelmRepository")) &&
+		!bytes.Contains(file.Content, []byte("OCIRepository"))) {
 		return nil
 	}
 
@@ -136,17 +137,26 @@ func (f *FluxCD) PrepareFile(file *File) error {
 
 // Extract returns chart refs from all HelmRelease documents in content via three patterns: inline repoURL, sourceRef→HelmRepository, chartRef→OCIRepository.
 func (f *FluxCD) Extract(file *File) (string, []Ref, []SkippedRef, error) {
-	var all []Ref
-	var skipped []SkippedRef
-	for _, hr := range decodeAll[helmReleaseResource](file) {
-		if hr.Metadata.Name == "" {
-			continue // not a HelmRelease (or an empty document)
+	refs, skipped := f.Defer(file)()
+	return "", refs, skipped, nil
+}
+
+// Defer keeps only decoded release fields until the source map is complete.
+func (f *FluxCD) Defer(file *File) func() ([]Ref, []SkippedRef) {
+	releases := decodeAll[helmReleaseResource](file)
+	return func() ([]Ref, []SkippedRef) {
+		var all []Ref
+		var skipped []SkippedRef
+		for _, hr := range releases {
+			if hr.Kind != "HelmRelease" || hr.Metadata.Name == "" {
+				continue // not a HelmRelease (or an empty document)
+			}
+			refs, s := f.refsFromRelease(hr)
+			all = append(all, refs...)
+			skipped = append(skipped, s...)
 		}
-		refs, s := f.refsFromRelease(hr)
-		all = append(all, refs...)
-		skipped = append(skipped, s...)
+		return all, skipped
 	}
-	return "", all, skipped, nil
 }
 
 // source resolves a release's cross-namespace reference among the sources collected during Prepare; the namespace defaults to the release's own.

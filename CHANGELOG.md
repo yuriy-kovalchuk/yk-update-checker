@@ -4,6 +4,26 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+- **Dashboard** groups updates, issues and all dependencies under Review, with a trend chart, file paths and side-by-side details. Repositories and History remain directly accessible.
+- **Scan memory** drops as files are released during the walk and stored results are streamed per repository. Kubernetes report reads are paginated, and local reads filter filenames before decoding.
+- **Terraform updates have a size**: major, minor or patch, measured from the oldest version the constraint names, in the reports, the metrics' `scope` label and the badge
+- **Typography**: IBM Plex Sans replaces Roboto and Roboto Mono
+
+### Added
+- **Export CSV** on every list, with formula-like cells quoted as text
+- **`repositories` on `/api/status`**: each repository's latest scan (phase, time, duration, counts) and its history
+
+### Fixed
+- BuildKit now sets the Go target architecture for each container image, including native ARM64 builds.
+- Failed file reads, oversized files and extractor errors preserve previous dependency alerts. Exceeding the stored reference limit fails the command before registry lookups.
+- Rescans and pruning protect dependencies owned by another release. Git deadlines stop transport helpers and timeout messages count completed repositories.
+- Terraform ignores block comments and heredoc examples. The dashboard retries failed result loads, marks stale report reads and groups locations in one pass.
+- Opening a row from the keyboard keeps the focus on it
+- A scan already running when the page loads is followed to its end, as one started from the page is
+
 ## [0.4.7] - 2026-12-18
 
 ### Security

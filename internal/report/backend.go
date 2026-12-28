@@ -6,9 +6,9 @@ import "context"
 type Backend interface {
 	ListRepositoryScans(ctx context.Context) ([]RepositoryScan, error)
 	PutRepositoryScan(ctx context.Context, rs *RepositoryScan) error
-	DeleteRepositoryScan(ctx context.Context, name string) error
-	// ListDependencies returns every Dependency, or one repository's when repoID is set.
-	ListDependencies(ctx context.Context, repoID string) ([]Dependency, error)
+	DeleteRepositoryScan(ctx context.Context, name, version string) error
+	// ListDependencies returns every Dependency, or one repository's when repo is set.
+	ListDependencies(ctx context.Context, repo string) ([]Dependency, error)
 	PutDependency(ctx context.Context, d *Dependency) error
-	DeleteDependency(ctx context.Context, name string) error
+	DeleteDependency(ctx context.Context, name, version string) error
 }

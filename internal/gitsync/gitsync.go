@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/yuriy-kovalchuk/yk-update-checker/internal/config"
@@ -73,6 +74,15 @@ func (s *Syncer) git(ctx context.Context, env []string, redact string, args ...s
 	}
 	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Env = env
+	// Keep transport helpers in the same private group so cancellation stops the entire clone.
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error {
+		err := syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		if errors.Is(err, syscall.ESRCH) {
+			return os.ErrProcessDone
+		}
+		return err
+	}
 	cmd.WaitDelay = outputDrainTimeout
 	if out, err := cmd.CombinedOutput(); err != nil {
 		sub := args[0]

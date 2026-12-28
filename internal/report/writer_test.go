@@ -32,7 +32,7 @@ func TestWriterRecordsAndUpdatesInPlace(t *testing.T) {
 	if err := w.Repo(ctx, scan.RepoScan{Repo: "homelab", Results: []scan.Result{res("a", "1.0", "1.1", "sha:1"), res("b", "2.0", "", "")}}); err != nil {
 		t.Fatal(err)
 	}
-	first, _ := f.ListDependencies(ctx, RepoID("homelab"))
+	first, _ := f.ListDependencies(ctx, "homelab")
 	since := map[string]*metav1.Time{}
 	for _, d := range first {
 		since[d.Status.Dependency] = d.Status.OutdatedSince
@@ -43,7 +43,7 @@ func TestWriterRecordsAndUpdatesInPlace(t *testing.T) {
 	if err := w.Repo(ctx, scan.RepoScan{Repo: "homelab", Results: []scan.Result{res("a", "1.0", "1.1", "sha:2"), res("b", "2.0", "", ""), res("c", "3.0", "", "")}}); err != nil {
 		t.Fatal(err)
 	}
-	deps, _ := f.ListDependencies(ctx, RepoID("homelab"))
+	deps, _ := f.ListDependencies(ctx, "homelab")
 	byDep := map[string]Dependency{}
 	for _, d := range deps {
 		byDep[d.Status.Dependency] = d
@@ -225,8 +225,8 @@ func TestRepositoryOverTheCapFails(t *testing.T) {
 	for i := range results {
 		results[i] = res(strconv.Itoa(i), "1.0", "", "")
 	}
-	if err := w.Repo(ctx, scan.RepoScan{Repo: "homelab", Results: results}); err != nil {
-		t.Fatal(err)
+	if err := w.Repo(ctx, scan.RepoScan{Repo: "homelab", Results: results}); errkind.Of(err) != errkind.TooLarge {
+		t.Fatalf("expected cap error, got %v", err)
 	}
 	repos, _ := f.ListRepositoryScans(ctx)
 	deps, _ := f.ListDependencies(ctx, "")
@@ -331,7 +331,7 @@ func TestAckLabelSurvivesRescan(t *testing.T) {
 	if err := w.Repo(ctx, scan.RepoScan{Repo: "homelab", Results: []scan.Result{res("a", "1.0", "1.1", "")}}); err != nil {
 		t.Fatal(err)
 	}
-	deps, _ := f.ListDependencies(ctx, RepoID("homelab"))
+	deps, _ := f.ListDependencies(ctx, "homelab")
 	deps[0].Labels[LabelAcknowledged] = "true"
 	if err := f.PutDependency(ctx, &deps[0]); err != nil {
 		t.Fatal(err)
@@ -340,8 +340,55 @@ func TestAckLabelSurvivesRescan(t *testing.T) {
 	if err := w.Repo(ctx, scan.RepoScan{Repo: "homelab", Results: []scan.Result{res("a", "1.0", "1.2", "")}}); err != nil {
 		t.Fatal(err)
 	}
-	deps, _ = f.ListDependencies(ctx, RepoID("homelab"))
+	deps, _ = f.ListDependencies(ctx, "homelab")
 	if !Acked(deps[0]) {
 		t.Errorf("ack label wiped by the rescan: labels = %+v", deps[0].Labels)
+	}
+}
+
+func TestPollerRetainsSnapshotOnDirectoryFailure(t *testing.T) {
+	ctx := context.Background()
+	f := Files{Dir: t.TempDir()}
+	if err := (Writer{Backend: f}).Repo(ctx, scan.RepoScan{Repo: "homelab", Results: []scan.Result{res("nginx", "1", "2", "")}}); err != nil {
+		t.Fatal(err)
+	}
+	p := NewPoller(f)
+	p.load(ctx)
+	dir := filepath.Join(f.Dir, "dependencies")
+	if err := os.Rename(dir, dir+".old"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(dir, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	p.load(ctx)
+	if got := p.Snapshot(); !got.Stale || len(got.Deps) != 1 {
+		t.Fatal("failed refresh should preserve the last snapshot and mark it stale")
+	}
+	if err := os.Remove(dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(dir+".old", dir); err != nil {
+		t.Fatal(err)
+	}
+	p.load(ctx)
+	if p.Snapshot().Stale {
+		t.Fatal("successful read must restore freshness")
+	}
+}
+
+func TestComparisonUsesWireTime(t *testing.T) {
+	a, b := Dependency{}, Dependency{}
+	at := metav1.NewTime(time.Unix(1600000000, 123).UTC())
+	stored := metav1.NewTime(at.Local().Truncate(time.Second))
+	a.Status.LatestPushedAt = &at
+	b.Status.LatestPushedAt = &stored
+	b.Status.Skipped = []scan.SkippedTag{}
+	if !same(a, b) {
+		t.Error("equivalent stored timestamp caused a rewrite")
+	}
+	b.Status.DigestChanged = true
+	if same(a, b) {
+		t.Error("digest drift ignored")
 	}
 }

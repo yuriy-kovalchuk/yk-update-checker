@@ -1,209 +1,119 @@
-/* --------------------------------------------------------------- narrow -- */
-
-/* Below the drawer's width the console's rule applies: the drawer becomes a
-   row of links under the app bar, and the column gives up its wide margins.
-   The Notes column repeats the version and state, so it goes until a phone. */
-@media (max-width: 900px) {
-  .shell {
-    display: block;
-  }
-
-  .rail,
-  :root[data-rail="mini"] .rail {
-    position: static;
-    width: auto;
-    height: auto;
-    flex-direction: row;
-    overflow-x: auto;
-    padding: 6px 10px;
-    border-right: 0;
-    border-bottom: 1px solid var(--card-edge);
-  }
-
-  .rail .group {
+@media (max-width: 640px) {
+  .search kbd,
+  .keys {
     display: none;
   }
-
-  .rail .rail-item,
-  :root[data-rail="mini"] .rail .rail-item {
-    height: 34px;
-    padding: 0 14px 0 10px;
-    flex: none;
+  .topbar {
+    gap: 8px;
   }
-
-  :root[data-rail="mini"] .rail .rail-item > span:not(.icon) {
-    position: static;
-    width: auto;
-    height: auto;
-    clip-path: none;
-  }
-
-  [data-rail-toggle] {
-    display: none;
-  }
-
-  .shell main {
-    padding: calc(var(--sp) * 2) calc(var(--sp) * 1.5) calc(var(--sp) * 4);
-  }
-
-  .col-notes {
-    display: none;
-  }
-
   .search {
-    flex-basis: 100%;
+    flex: 1;
+  }
+  .tabs {
+    overflow-x: auto;
+  }
+  .filters select {
+    flex: 1 1 40%;
     max-width: none;
   }
-}
-
-/* On a phone the title and Scan now share a row, the scope line goes under
-   them, and five columns never fit: each dependency becomes a small stack
-   instead. */
-@media (max-width: 600px) {
-  .appbar {
-    padding: 8px 8px 8px 12px;
+  .table-wrap:not(:has(.deps)) {
+    overflow-x: auto;
   }
-
-  .brand {
-    gap: 8px;
-    margin-left: 0;
-    min-width: 0;
-    font-size: 16px;
+  .table-wrap:not(:has(.deps)) td {
+    min-width: 72px;
+    overflow-wrap: normal;
   }
-
-  .chip.version {
-    display: none;
-  }
-
-  .pagehead {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    align-items: center;
-    gap: 4px 12px;
-    margin-bottom: 16px;
-  }
-
-  .pagehead h1 {
-    grid-column: 1;
-    grid-row: 1;
-    font-size: 20px;
-  }
-
-  .pagehead .sub {
-    grid-column: 1 / -1;
-    grid-row: 2;
-    margin-top: 0;
-  }
-
-  .pagehead .btn {
-    grid-column: 2;
-    grid-row: 1;
-  }
-
-  .pagehead .spacer {
-    display: none;
-  }
-
-  .detail {
-    grid-template-columns: 1fr;
-  }
-
-  .table-wrap,
-  .table-wrap.is-long {
-    max-height: none;
-    overflow: visible;
-  }
-
-  .table,
-  .table tbody {
+  .deps,
+  .deps tbody {
     display: block;
-    width: 100%;
   }
-
-  .table thead {
+  .deps thead {
     display: none;
   }
-
-  .table tr.grp-row {
+  .deps .dep {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr) auto;
-    grid-template-areas:
-      "status notes caret"
-      "ref ref ref"
-      "version version version";
-    gap: 3px 8px;
-    padding: 12px;
-    border-bottom: 1px solid var(--outline-variant);
+    gap: 4px 8px;
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--line);
   }
-
-  .table tbody tr.grp-row:last-child {
+  .deps .dep:last-child {
     border-bottom: 0;
   }
-
-  .table tr.grp-row > td {
+  .deps .dep.is-open {
+    background: var(--selected);
+  }
+  .deps td {
+    min-width: 0;
     padding: 0;
-    border-bottom: 0;
+    border: 0;
   }
-
-  .table td.col-status {
-    grid-area: status;
-  }
-
-  .table td.col-caret {
-    grid-area: caret;
-  }
-
-  .table tr.grp-row > td:nth-child(2) {
-    grid-area: ref;
-  }
-
-  .table tr.grp-row > td:nth-child(3) {
-    grid-area: version;
-  }
-
-  .col-notes {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: flex-end;
-    grid-area: notes;
-  }
-
-  .col-notes .badge {
-    margin: 0 0 0 4px;
-  }
-
-  .col-notes .muted {
+  .deps td:is(.c-type, .c-since, .c-loc) {
     display: none;
   }
-
-  .table tr.detail-row,
-  .table tr.detail-row > td {
-    display: block;
+  .deps .c-name {
+    grid-column: 1 / 3;
   }
-
-  /* Touch targets, and no keyboard hints on a device with no keyboard. */
-  .btn {
-    min-height: 40px;
+  .deps .c-status {
+    grid-area: 1 / 3;
   }
-
-  .btn kbd {
-    display: none;
+  .deps .c-from {
+    grid-area: 2 / 1;
+    padding-left: 32px;
   }
-
-  .toasts {
-    right: 8px;
-    left: 8px;
-    bottom: 8px;
+  .deps .c-to {
+    grid-area: 2 / 2 / auto / 4;
   }
-
-  .toast {
-    max-width: none;
+  .deps .c-to:not(:empty)::before {
+    content: "to ";
+  }
+  .deps .c-what {
+    grid-column: 1 / -1;
+    padding-left: 32px;
+    color: var(--ink-2);
   }
 }
-
-@media (prefers-reduced-motion: reduce) {
-  * {
-    animation-duration: .01ms !important;
-    transition-duration: .01ms !important;
+@media (max-width: 1240px) {
+  .tools .filters { margin-left: 0; }
+  .summary > div { padding: 0 18px; }
+  .topbar nav { margin-left: 0; }
+}
+@media (max-width: 1050px) {
+  .columns { grid-template-columns: minmax(0,1fr); }
+  .drawer {
+    position: fixed;
+    inset: 0 0 0 auto;
+    max-height: 100dvh;
+    width: min(100%, 430px);
+    border-radius: 0;
+    z-index: 6;
+    box-shadow: -10px 0 30px #0003;
   }
+}
+@media (max-width: 860px) {
+  .topbar .wrap { flex-wrap: wrap; gap: 10px; padding-top: 12px; }
+  nav { order: 4; width: 100%; }
+  nav button { padding: 10px 0; }
+  .topbar .search { flex: 1; }
+  .summary, .pair { grid-template-columns: minmax(0,1fr); gap: 16px; }
+  .summary > div + div { border: 0; }
+  .title { margin: 18px 0; gap: 10px; }
+  .title h1 { width: 100%; }
+  .scan-times { margin-right: auto; }
+  .keys #health { margin-left: 0; }
+  .filters select { flex: 1 1 38%; min-width: 0; max-width: 100%; }
+}
+@media (max-width: 640px) {
+  .topbar .search { flex-basis: 100%; order: 5; margin-bottom: 10px; }
+  .topbar .menu { margin-left: auto; }
+  .summary { padding: 16px 0; }
+  .summary .sizes { gap: 10px; }
+  .c-name { width: auto; }
+  .deps .dep { grid-template-columns: minmax(0,1fr) minmax(0,1fr) auto; }
+  .deps .c-from { padding-left: 0; }
+  .deps .c-status { text-align: right; }
+  .filters { width: 100%; }
+  .filters select { width: 40%; }
+  .tabs { gap: 14px; }
+  .title .pill { font-size: .78rem; }
 }

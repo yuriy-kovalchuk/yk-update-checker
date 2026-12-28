@@ -17,7 +17,7 @@ func RepositoryScanName(repo string) string { return dnsName(repo, 46) + "-" + s
 // DependencyName names one reference after its identity (the pinned version and any digest pin included: either makes a new reference), so a rescan updates the same object.
 func DependencyName(r scan.Result) string {
 	id := strings.Join([]string{r.Source, r.Type, r.Path, r.Chart, r.Dependency, r.CurrentVersion, r.PinnedDigest}, "\x00")
-	return dnsName(r.Source, 30) + "-" + dnsName(r.Type, 10) + "-" + shortHash(id)
+	return dependencyPrefix(r.Source) + dnsName(r.Type, 10) + "-" + shortHash(id)
 }
 
 // dnsName lowercases s into a DNS-1123 fragment; the hash callers append keeps names unique however much this changes.
@@ -39,3 +39,5 @@ func shortHash(s string) string {
 	sum := sha256.Sum256([]byte(s))
 	return hex.EncodeToString(sum[:8])
 }
+
+func dependencyPrefix(repo string) string { return dnsName(repo, 30) + "-" }

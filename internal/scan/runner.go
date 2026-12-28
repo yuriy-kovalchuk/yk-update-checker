@@ -33,8 +33,9 @@ type RunnerOptions struct {
 	ScanTimeout time.Duration
 	// GitCommandTimeout bounds each git subprocess. 0 means gitsync.DefaultCommandTimeout; a negative value disables the limit.
 	GitCommandTimeout time.Duration
-	// MaxFileBytes skips repository files larger than this; 0 means DefaultMaxFileBytes.
-	MaxFileBytes int64
+	// MaxFileBytes rejects repository files larger than this; 0 means DefaultMaxFileBytes.
+	MaxFileBytes  int64
+	MaxReferences int
 	// OnRepo is called once per repository as it finishes; its error fails that repository.
 	OnRepo func(RepoScan) error
 }
@@ -91,8 +92,9 @@ func (e *RepoError) Error() string { return "repo " + e.Repo + ": " + e.Err.Erro
 
 func (e *RepoError) Unwrap() error { return e.Err }
 
-// Run syncs all repos and returns aggregated results.
+// Run syncs all repos and returns aggregated results only when no streaming callback is configured.
 func (r *Runner) Run(ctx context.Context) (results []Result, repoErrs []error, err error) {
+	completed := 0
 	if r.opts.ScanTimeout > 0 {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, r.opts.ScanTimeout)
@@ -101,9 +103,9 @@ func (r *Runner) Run(ctx context.Context) (results []Result, repoErrs []error, e
 		defer func() {
 			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 				slog.Warn("scan timed out",
-					"scan_timeout", r.opts.ScanTimeout, "repos_scanned", len(results), "repo_errors", len(repoErrs))
+					"scan_timeout", r.opts.ScanTimeout, "repos_scanned", completed, "repo_errors", len(repoErrs))
 				err = errkind.Wrap(errkind.Timeout, fmt.Errorf("scan exceeded scan_timeout of %s (%d of %d repos completed) "+
-					"- raise scan_timeout or set it to 0 to disable", r.opts.ScanTimeout, len(results), len(r.opts.Repos)))
+					"- raise scan_timeout or set it to 0 to disable", r.opts.ScanTimeout, completed, len(r.opts.Repos)))
 			}
 		}()
 	}
@@ -137,12 +139,15 @@ func (r *Runner) Run(ctx context.Context) (results []Result, repoErrs []error, e
 		}
 		mu.Lock()
 		defer mu.Unlock()
+		completed++
 		if err != nil {
 			slog.Error("repo failed", "repo", repo.Name, "error", err)
 			repoErrs = append(repoErrs, &RepoError{Repo: repo.Name, Err: err})
 			return
 		}
-		results = append(results, repoResults...)
+		if r.opts.OnRepo == nil {
+			results = append(results, repoResults...)
+		}
 	})
 
 	if ctxErr := ctx.Err(); ctxErr != nil {
@@ -166,15 +171,11 @@ func (r *Runner) scanRepo(ctx context.Context, workDir string, repo config.Repo)
 	if err != nil {
 		return nil, nil, err
 	}
-	results, skipped := r.scanDir(ctx, repo.Name, repoDir, scanPath)
-	slog.Info("scan done", "repo", repo.Name, "results", len(results), "skipped", len(skipped))
-	return results, skipped, nil
-}
-
-// scanDir scans root, a directory inside the checkout at repoDir.
-func (r *Runner) scanDir(ctx context.Context, source, repoDir, root string) ([]Result, []extractor.SkippedRef) {
-	extractors := r.opts.NewExtractors()
-	files := collectFiles(root, extractors, r.opts.MaxFileBytes)
-	pending, skipped := extractChecks(source, repoDir, files, extractors)
-	return r.checkAll(ctx, pending), capSkips(skipped)
+	checks, err := r.collect(ctx, repo.Name, repoDir, scanPath)
+	if err != nil {
+		return nil, nil, err
+	}
+	results := r.checkAll(ctx, checks.pending)
+	slog.Info("scan done", "repo", repo.Name, "results", len(results), "skipped", len(checks.skipped))
+	return results, checks.skipped, nil
 }

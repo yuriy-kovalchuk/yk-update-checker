@@ -4,21 +4,34 @@
 
 // Each category carries its project's official logo (logos/README.md).
 const CATS = [
-  { id: 'image', label: 'Container images', logo: 'kubernetes.svg', kind: 'Kubernetes manifest', blurb: 'tags referenced by workload pod specs' },
-  { id: 'dockerfile', label: 'Dockerfiles', logo: 'docker.svg', kind: 'Dockerfile', blurb: 'base images pinned in FROM lines' },
-  { id: 'helm', label: 'Helm charts', logo: 'helm.svg', kind: 'Helm chart', blurb: 'pinned in Chart.yaml' },
-  { id: 'fluxcd', label: 'FluxCD releases', logo: 'flux.svg', kind: 'Flux HelmRelease', blurb: 'HelmRelease chart versions' },
+  { id: 'image', label: 'Container image', logo: 'kubernetes.svg' },
+  { id: 'dockerfile', label: 'Dockerfile', logo: 'docker.svg' },
+  { id: 'helm', label: 'Helm chart', logo: 'helm.svg' },
+  { id: 'fluxcd', label: 'Flux release', logo: 'flux.svg' },
+  { id: 'terraform', label: 'Terraform provider', logo: 'terraform.svg' },
 ];
 
-// Material Icons (Apache 2.0, icons/LICENSE): every glyph is a mask over currentColor; app.css holds
-// one .i-NAME line per glyph, and TestDashboardIconsResolve checks that every name the UI draws
-// resolves to a file.
-
-// A version's shape decides the glyph beside it in the details row.
-const KIND_ICON = {
-  semver: 'label', calver: 'calendar_today', date: 'calendar_today', build: 'build',
-  floating: 'speed', opaque: 'block', unknown: 'help_outline',
+const PAGES = {
+  updates: { label: 'Updates', draw: listPage, only: (it) => isUpdate(it) },
+  look: { label: 'Issues', draw: listPage, only: (it) => it.uses.some((r) => r.check_error || r.digest_changed || r.skipped?.length) },
+  all: { label: 'All', draw: listPage, only: () => true },
+  repos: { label: 'Repositories', draw: reposPage },
+  history: { label: 'History', draw: historyPage },
 };
+
+// Every status, in the order lists and charts use: the updates first, then what needs a look. tokens.css has one .is-KEY colour each.
+const STATUS = [
+  { key: 'major', label: 'Major update', short: 'Major' },
+  { key: 'minor', label: 'Minor update', short: 'Minor' },
+  { key: 'patch', label: 'Patch update', short: 'Patch' },
+  { key: 'update', label: 'Other update', short: 'Update' },
+  { key: 'look', label: 'Worth a look', short: 'Worth a look' },
+  { key: 'error', label: 'Lookup failed', short: 'Failed' },
+  { key: 'ok', label: 'Up to date', short: 'Up to date' },
+];
+const UPDATES = ['major', 'minor', 'patch', 'update'];
+
+// What a version's shape means, for the details row.
 const KIND_HELP = {
   semver: 'version-shaped tag, compared by version',
   calver: 'date-shaped version (year.month), compared as a version',
@@ -29,29 +42,6 @@ const KIND_HELP = {
   unknown: 'tag could not be classified',
 };
 
-// A result's state, most urgent first: it drives the row order and the colours.
-const STATES = ['error', 'major', 'drift', 'skipped', 'minor', 'patch', 'update', 'ok'];
-const STATE_LABEL = {
-  error: 'failed', major: 'major', drift: 'drift', skipped: 'rejected',
-  minor: 'minor', patch: 'patch', update: 'update', ok: 'current',
-};
-const TILES = {
-  updates: (r) => r.update_available,
-  major: (r) => r.update_available && r.scope === 'major',
-  skipped: (r) => (r.skipped || []).length > 0,
-  errors: (r) => !!r.check_error,
-  drift: (r) => r.digest_changed,
-  current: (r) => stateOf(r) === 'ok',
-};
-// One chip per TILES filter: the predicate lives in TILES, the label and glyph here.
-const CHIPS = [
-  { key: 'updates', cls: 'is-update', label: 'Updates', icon: 'update', title: 'checks with a newer version' },
-  { key: 'major', cls: 'is-major', label: 'Major', icon: 'arrow_upward', title: 'major version updates' },
-  { key: 'errors', cls: 'is-error', label: 'Errors', icon: 'error', title: 'lookups that failed' },
-  { key: 'drift', cls: 'is-drift', label: 'Drift', icon: 'compare_arrows', title: 'digest moved since the previous scan' },
-  { key: 'skipped', cls: 'is-skipped', label: 'Rejected', icon: 'block', title: 'stray tags rejected by verification' },
-  { key: 'current', cls: 'is-ok', label: 'Current', icon: 'done_all', title: 'nothing to do' },
-];
 // Failure kinds (internal/errkind): a short label and what to check; unknown kinds read as "other".
 const ERROR_KINDS = {
   auth: ['auth failed', 'the registry or git host refused the request — check the credential (token / Secret), or whether the repo or image is private'],
@@ -70,133 +60,61 @@ const errLabel = (kind) => (ERROR_KINDS[kind] || ERROR_KINDS.other)[0];
 const errHint = (kind) => (ERROR_KINDS[kind] || ERROR_KINDS.other)[1];
 const POLL_SCANNING = 3000;
 const POLL_IDLE = 45000;
-const STORE_KEY = 'update-checker:ui';
+const STORE_KEY = 'update-checker:table';
+
+// How many rows the overview shows before it points at the full list, and how many scans a chart holds.
+const OVERVIEW_ROWS = 25;
+const CHART_SCANS = 12;
 
 let results = [];
+let items = [];
+let loaded = false;
 let status = {};
 let scanningTimer = null;
-// What the "Up to date" card holds, so opening it fills the table without a re-render.
-let currentGroups = [];
-const filters = { q: '', repo: '', cat: '', scope: '', tile: '' };
-const prefs = { view: 'attention', showCurrent: false, sort: 'urgency', ...loadPrefs() };
+let polling = false;
+let view = 'updates';
+let closed = false;
+let awaitingReports = 0;
+let loadedAt;
+let triggering = false;
+let triggerEpoch = 0;
+let openDep = '';
+let visibleItems = new Map();
+const filters = { q: '', status: '', cat: '', loc: '', repo: '' };
+const prefs = { sort: 'status', dir: 1, ...loadPrefs() };
 // The j/k cursor: which visible row the keyboard is on, -1 for none.
 let cursor = -1;
 
 const $ = (id) => document.getElementById(id);
 const esc = (v) => String(v == null ? '' : v).replace(/[&<>"']/g, (c) => (
   { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const ic = (name, cls) => `<span class="icon i-${name}${cls ? ' ' + cls : ''}" aria-hidden="true"></span>`;
+const ic = (name) => `<span class="icon i-${name}" aria-hidden="true"></span>`;
 const plural = (n, word, many) => `${n} ${n === 1 ? word : many || `${word}s`}`;
 
 async function init() {
-  renderKinds();
-  renderChips();
   applyHash();
-  // The collapsed rail shows icons only, so each link carries its label as a tooltip.
-  for (const link of document.querySelectorAll('.rail .rail-item')) {
-    const label = link.querySelector('span:not(.icon):not(.count)');
-    if (label) link.title = label.textContent.trim();
-  }
   $('scan-btn').addEventListener('click', () => triggerScan());
-  $('q').addEventListener('input', (e) => { filters.q = e.target.value.trim().toLowerCase(); render(); });
-  $('f-scope').addEventListener('change', (e) => { filters.scope = e.target.value; e.target.toggleAttribute('data-default', e.target.value === ''); render(); });
-  $('f-sort').value = prefs.sort;
-  $('f-sort').toggleAttribute('data-default', prefs.sort === 'urgency');
-  $('f-sort').addEventListener('change', (e) => { prefs.sort = e.target.value; savePrefs(); render(); });
-  for (const link of document.querySelectorAll('.rail-item[data-view]')) {
-    link.addEventListener('click', () => { prefs.view = link.dataset.view; savePrefs(); render(); });
-  }
-  for (const link of document.querySelectorAll('.rail-item[data-cat]')) {
-    link.addEventListener('click', () => { filters.cat = link.dataset.cat; render(); });
-  }
-  $('stats').addEventListener('click', (e) => {
-    const tile = e.target.closest('[data-tile]');
-    if (!tile) return;
-    filters.tile = filters.tile === tile.dataset.tile ? '' : tile.dataset.tile;
-    render();
+  $('q').addEventListener('input', (e) => {
+    filters.q = e.target.value.trim().toLowerCase();
+    // Only the lists can show a search result.
+    if (!PAGES[view].only) go('all', { q: filters.q });
+    else render();
   });
-  const tables = $('tables');
-  tables.addEventListener('click', onTablesClick);
-  // <details> fires toggle on the element itself, so catch it in the capture phase.
-  tables.addEventListener('toggle', (e) => onCurrentToggled(e.target), true);
-  // The repository links are redrawn with every render, so they are caught by delegation.
-  $('repo-links').addEventListener('click', (e) => {
-    const link = e.target.closest('[data-repo]');
-    if (!link) return;
-    filters.repo = filters.repo === link.dataset.repo ? '' : link.dataset.repo;
-    render();
+  $('page').addEventListener('change', (e) => {
+    const name = e.target.dataset.pick;
+    if (name) { filters[name] = e.target.value; render(); }
   });
+  document.addEventListener('click', onClick);
+  document.addEventListener('keydown', onKey);
+  document.addEventListener('pointermove', showTip);
   window.addEventListener('hashchange', () => { applyHash(); render(); revealOpen(); });
-
-  document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && openKey()) { setOpen(''); return; }
-    if (e.metaKey || e.ctrlKey || /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName)) return;
-    if (e.key === '/') { e.preventDefault(); $('q').focus(); }
-    if (e.key === 'r' && canScan()) { e.preventDefault(); triggerScan(); }
-    if (e.key === 'j' || e.key === 'k') { e.preventDefault(); moveCursor(e.key === 'j' ? 1 : -1); return; }
-    if (e.key === 'Enter' && !/^(BUTTON|A|SUMMARY)$/.test(e.target.tagName)) enterCursor();
-  });
-
-  // Appearance: the colour scheme and the drawer's width are the person's own; theme.js applied
-  // the stored choice before the page painted, this keeps the menu and the rail in step.
-  document.addEventListener('click', (e) => {
-    const theme = e.target.closest('[data-theme-set]');
-    if (theme) {
-      const value = theme.dataset.themeSet;
-      const root = document.documentElement;
-      if (value === 'system') root.removeAttribute('data-theme');
-      else root.setAttribute('data-theme', value);
-      try { localStorage.setItem('update-checker-theme', value === 'system' ? '' : value); } catch { /* storage refused */ }
-      syncAppearance();
-      $('theme-menu').open = false;
-      return;
-    }
-    if (e.target.closest('[data-rail-set], [data-rail-toggle]')) {
-      setRail(document.documentElement.getAttribute('data-rail') !== 'mini');
-      $('theme-menu').open = false;
-    }
-  });
   syncAppearance();
 
+  const linked = !!openDep;
   await refreshStatus();
   await loadResults();
-  revealOpen();
-  setInterval(pollIdle, POLL_IDLE);
-}
-
-// One link per CATS entry, so the kinds are spelled in one place.
-function renderKinds() {
-  $('kind-links').innerHTML = CATS.map((c) => `<button class="rail-item" type="button" data-cat="${c.id}">`
-    + `${logo(c.id, true)}<span>${esc(c.label)}</span><span class="count" id="c-${c.id}"></span></button>`).join('');
-}
-
-// One chip per CHIPS entry, so the filters are spelled in one place.
-function renderChips() {
-  $('stats').innerHTML = CHIPS.map((c) => `<button class="chip ${c.cls}" type="button" data-tile="${c.key}" aria-pressed="false" title="${esc(c.title)}">`
-    + `<span class="icon i-${c.icon} chip-icon"></span><span class="icon i-check chip-check"></span>${esc(c.label)}<span class="count" id="s-${c.key}">0</span></button>`).join('');
-}
-
-// A repository's recorded skips: references the scan saw but no registry can answer for.
-const repoSkipped = (repo) => (status.repo_skipped || []).find((s) => s.repo === repo);
-// The repository's latest scan failure, when there is one.
-const repoError = (repo) => (status.repo_errors || []).find((e) => e.repo === repo);
-const skippedTotal = (entry) => (entry?.skipped || []).reduce((n, s) => n + (s.count || 1), 0);
-// The skip list as tooltip text: one "name — reason (×count)" line per entry.
-const skippedTip = (entry) => (entry?.skipped || []).map((s) => `${s.name} — ${s.reason}${s.count > 1 ? ` (×${s.count})` : ''}`).join('\n');
-
-// One link per repository, counting its available updates; a repo whose latest scan failed carries an error dot, one with recorded skips says so in its tooltip.
-function renderRepoLinks() {
-  const failed = new Set((status.repo_errors || []).map((f) => f.repo));
-  const repos = [...new Set(results.map((r) => r.source).filter(Boolean))].sort();
-  $('repo-group').hidden = repos.length === 0;
-  $('repo-links').innerHTML = repos.map((repo) => {
-    const n = results.filter((r) => r.source === repo && TILES.updates(r)).length;
-    const sk = repoSkipped(repo);
-    return `<button class="rail-item" type="button" data-repo="${esc(repo)}" aria-pressed="${filters.repo === repo}" title="${esc(repo)}${sk ? ` · ${skippedTotal(sk)} skipped` : ''}">`
-      + `<span class="icon i-inventory"></span><span>${esc(repo)}</span>`
-      + (failed.has(repo) ? '<span class="fail-dot" aria-hidden="true"></span>' : '')
-      + (n ? `<span class="count">${n}</span>` : '') + '</button>';
-  }).join('');
+  if (linked) revealOpen();
+  schedulePoll();
 }
 
 // Per-viewer conveniences only; the page works the same without storage.
@@ -207,73 +125,79 @@ function savePrefs() {
   try { localStorage.setItem(STORE_KEY, JSON.stringify(prefs)); } catch { /* storage unavailable */ }
 }
 
-// The menu's checks and the rail toggle's label say what the page currently does.
+// The menu's checks say what the page currently does.
 function syncAppearance() {
   const theme = document.documentElement.getAttribute('data-theme') || 'system';
   for (const b of document.querySelectorAll('[data-theme-set]')) {
-    b.setAttribute('aria-checked', String(b.dataset.themeSet === theme));
+    b.setAttribute('aria-pressed', String(b.dataset.themeSet === theme));
   }
-  const mini = document.documentElement.getAttribute('data-rail') === 'mini';
-  for (const b of document.querySelectorAll('[data-rail-set]')) b.setAttribute('aria-checked', String(mini));
-  for (const b of document.querySelectorAll('[data-rail-toggle]')) {
-    const label = mini ? 'Expand navigation' : 'Collapse navigation';
-    b.setAttribute('aria-label', label);
-    b.title = label;
-  }
-}
-
-function setRail(mini) {
-  const root = document.documentElement;
-  if (mini) root.setAttribute('data-rail', 'mini'); else root.removeAttribute('data-rail');
-  try { localStorage.setItem('update-checker-rail', mini ? 'mini' : ''); } catch { /* storage refused: the choice lasts this page view */ }
-  syncAppearance();
 }
 
 // ---------- data ----------
 
 async function api(url, method) {
-  const res = await fetch(url, method ? { method } : undefined);
+  const res = await fetch(url, { method, signal: AbortSignal.timeout(30000) });
   if (!res.ok) throw new Error(`${url}: HTTP ${res.status}`);
   return res.json();
 }
 
 async function loadResults() {
   try {
+    const stamp = status.last_scan_at;
     results = (await api('/api/results')) || [];
+    items = buildItems(results);
+    loaded = true;
+    loadedAt = stamp;
+    reportWarning();
     render();
+    return true;
   } catch (err) {
-    toast('err', `could not load results: ${err.message}`);
+    loadedAt = null;
+    reportWarning();
+    return false;
   }
 }
 
 async function refreshStatus() {
   try {
-    status = (await api('/api/status')) || {};
+    const epoch = triggerEpoch;
+    const next = await api('/api/status');
+    if (triggering || epoch !== triggerEpoch) return null;
+    status = next;
   } catch {
-    setChip('pill-down', 'server unreachable', 'error');
-    return status;
+    setChip('pill-down', 'Server unreachable');
+    return null;
   }
   applyStatus(status);
+  reportWarning();
   return status;
 }
 
-const canScan = (st = status) => st.trigger_available && !st.scanning;
+function reportWarning() {
+  const banner = $('stale');
+  if (status.reports_stale) banner.textContent = 'Reports could not be refreshed. Showing the last available snapshot.';
+  else if (loadedAt === null) banner.textContent = 'Could not refresh results. Retrying…';
+  banner.hidden = !status.reports_stale && loadedAt !== null;
+}
+
+const canScan = (st = status) => st.trigger_available && !st.scanning && !triggering;
 
 // The scanner takes a one-scan-at-a-time Lease, so a second trigger would be refused anyway.
 function applyScanBtn(st) {
   const btn = $('scan-btn');
   btn.hidden = !st.trigger_available;
   btn.disabled = !canScan(st);
-  btn.title = st.scanning ? 'a scan is already running' : 'trigger a scan now (keyboard: r)';
+  btn.title = st.scanning ? 'a scan is already running' : 'start a scan now (keyboard: r)';
+  document.documentElement.toggleAttribute('data-scanning', !!st.scanning);
 }
 
 function applyStatus(st) {
-  $('version-text').textContent = st.version || 'dev';
+  $('version-text').textContent = `Version ${st.version || 'dev'}`;
   applyScanBtn(st);
 
-  if (st.scanning) setChip('', 'scanning', 'refresh');
-  else if (st.last_error) setChip('pill-down', 'last scan failed', 'error');
-  else setChip('pill-ok', 'idle');
+  if (st.scanning) setChip('pill-busy', 'Scanning');
+  else if (st.last_error) setChip('pill-down', 'Last scan failed');
+  else setChip('pill-ok', 'Idle');
 
   renderLastScan();
 
@@ -284,97 +208,130 @@ function applyStatus(st) {
     // Per repository when the scanner names them; the raw message stays on hover.
     const repos = st.repo_errors || [];
     text.textContent = repos.length
-      ? `last scan could not sync ${plural(repos.length, 'repo')}: ${repos.map((f) => {
+      ? `Last scan could not sync ${plural(repos.length, 'repo')}: ${repos.map((f) => {
         const hint = errHint(f.kind);
-        return `${f.repo} — ${errLabel(f.kind)}${hint ? ` (${hint})` : ''}`;
-      }).join(' · ')}`
-      : `last scan ${st.last_error_kind && st.last_error_kind !== 'other' ? `failed (${errLabel(st.last_error_kind)})` : 'reported'}: ${st.last_error}`;
+        return `${f.repo}: ${errLabel(f.kind)}${hint ? ` (${hint})` : ''}`;
+      }).join('; ')}`
+      : `Last scan ${st.last_error_kind && st.last_error_kind !== 'other' ? `failed (${errLabel(st.last_error_kind)})` : 'reported'}: ${st.last_error}`;
     text.title = st.last_error;
   }
 }
 
 async function triggerScan() {
   const btn = $('scan-btn');
+  triggering = true;
+  triggerEpoch++;
   btn.disabled = true;
   try {
     await api('/api/scan/trigger', 'POST');
+    triggerEpoch++;
     status.scanning = true; // a scan is running before the next /api/status says so
-    toast('ok', 'scan triggered');
-    setChip('', 'scanning', 'refresh');
-    startScanPoll();
+    toast('ok', 'Scan started');
+    setChip('pill-busy', 'Scanning');
+    schedulePoll();
   } catch (err) {
-    toast('err', `trigger failed: ${err.message}`);
+    toast('err', `Could not start a scan: ${err.message}`);
   } finally {
+    triggering = false;
     applyScanBtn(status);
   }
 }
 
-function setChip(cls, text, iconName) {
+function setChip(cls, text) {
   const chip = $('status-chip');
-  chip.className = `pill${cls ? ' ' + cls : ''}`;
-  // A spinning refresh replaces the dot while a scan runs, so the pill still reads at a glance.
-  if (iconName) chip.classList.add('is-scanning');
-  chip.innerHTML = `${iconName ? ic(iconName) : '<span class="pill-dot"></span>'}<span>${esc(text)}</span>`;
+  chip.className = `pill ${cls}`;
+  chip.textContent = text;
 }
 
-function startScanPoll() {
-  if (scanningTimer) return;
-  scanningTimer = setInterval(async () => {
+// One outstanding poll at a time, including the refresh after the scanner exits.
+function schedulePoll() {
+  clearTimeout(scanningTimer);
+  scanningTimer = setTimeout(poll, status.scanning || awaitingReports || !loaded || loadedAt === null || status.reports_stale ? POLL_SCANNING : POLL_IDLE);
+}
+
+async function poll() {
+  if (polling) return;
+  polling = true;
+  const running = status.scanning;
+  try {
     const st = await refreshStatus();
-    if (st && !st.scanning) {
-      clearInterval(scanningTimer);
-      scanningTimer = null;
-      await loadResults();
-      const upd = results.filter((r) => r.update_available).length;
-      const bad = results.filter((r) => r.check_error).length;
-      toast(bad ? 'err' : 'ok', `scan done · ${results.length} checks · ${upd} updates${bad ? ` · ${bad} failed` : ''}`);
+    if (!st || st.scanning) return;
+    if (running) {
+      awaitingReports = Date.now();
+      setChip('pill-busy', 'Refreshing reports');
+      return;
     }
-  }, POLL_SCANNING);
-}
-
-async function pollIdle() {
-  const before = status.last_scan_at || '';
-  const st = await refreshStatus();
-  if (st && !st.scanning && (st.last_scan_at || '') !== before) await loadResults();
+    if (awaitingReports && Date.now() - awaitingReports < 2 * POLL_SCANNING) {
+      setChip('pill-busy', 'Refreshing reports');
+      return;
+    }
+    if (st.reports_stale) { loadedAt = null; return; }
+    if (awaitingReports || !loaded || loadedAt !== st.last_scan_at) {
+      if (await loadResults()) awaitingReports = 0;
+    }
+  } finally {
+    polling = false;
+    schedulePoll();
+  }
 }
 
 // ---------- model ----------
 
-function stateOf(r) {
+function statusOf(r) {
   if (r.check_error) return 'error';
-  if (r.update_available && r.scope === 'major') return 'major';
-  if (r.digest_changed) return 'drift';
-  if (r.update_available) return ['minor', 'patch'].includes(r.scope) ? r.scope : 'update';
-  if ((r.skipped || []).length) return 'skipped';
-  return 'ok';
+  if (r.update_available) return UPDATES.includes(r.scope) ? r.scope : 'update';
+  return r.digest_changed || (r.skipped || []).length ? 'look' : 'ok';
 }
-const rankOf = (state) => STATES.indexOf(state);
-const worst = (states) => states.reduce((a, b) => (rankOf(b) < rankOf(a) ? b : a), 'ok');
+const rankOf = (key) => STATUS.findIndex((s) => s.key === key);
+const isUpdate = (it) => UPDATES.includes(it.status);
 
-// groupAge is the earliest outdated_since among a group's lines, or "" when none is known.
-function groupAge(g) {
-  return g.lines.map((l) => l.lead.outdated_since).filter(Boolean).sort()[0] || '';
-}
+const countOf = (list, key) => list.filter((it) => it.status === key).length;
 
-// sortGroups orders by urgency, or by how long a reference has been outdated when the person chose that.
-function sortGroups(a, b) {
-  if (prefs.sort === 'age') {
-    const ga = groupAge(a), gb = groupAge(b);
-    if (ga && gb) return ga < gb ? -1 : ga > gb ? 1 : 0;
-    if (ga) return -1;
-    if (gb) return 1;
+// A file's location is its first two folders: deep enough to name an area, shallow enough to gather its files.
+const locationOf = (r) => String(r.path || '').split('/').slice(0, -1).slice(0, 2).join('/') || `${r.source} (top level)`;
+
+// One item per dependency and version in use, holding every place that uses it; its status is the most urgent of theirs.
+function buildItems(rows) {
+  const byKey = new Map();
+  for (const r of rows) {
+    const key = `${r.type}|${r.dependency}|${r.current_version || ''}`;
+    if (!byKey.has(key)) byKey.set(key, []);
+    byKey.get(key).push(r);
   }
-  return rankOf(a.state) - rankOf(b.state) || String(a.dependency).localeCompare(String(b.dependency));
+  return [...byKey].map(([key, uses]) => {
+    uses.sort((a, b) => rankOf(statusOf(a)) - rankOf(statusOf(b)));
+    const lead = uses[0];
+    return {
+      key, lead, uses,
+      status: statusOf(lead),
+      name: String(lead.dependency).split('/').pop(),
+      since: uses.map((r) => r.outdated_since).filter(Boolean).sort()[0] || '',
+      acked: uses.every((r) => r.acked),
+    };
+  });
 }
 
-// The repo filter scopes the whole view, counts included; the kind also scopes the chips, the others narrow only the tables.
-const scoped = () => (filters.repo ? results.filter((r) => r.source === filters.repo) : results);
+const SORT_VALUE = {
+  status: (it) => rankOf(it.status),
+  name: (it) => it.name.toLowerCase(),
+  type: (it) => typeLabel(it.lead.type),
+  from: (it) => it.lead.current_version || '',
+  to: (it) => (isUpdate(it) ? it.lead.latest_version : ''),
+  since: (it) => it.since || '9999',
+  loc: (it) => locationOf(it.lead),
+  what: (it) => lookText(it),
+};
+const collator = new Intl.Collator('en', { numeric: true });
+
+function sortItems(list) {
+  const value = SORT_VALUE[prefs.sort] || SORT_VALUE.status;
+  return [...list].sort((a, b) => collator.compare(value(a), value(b)) * prefs.dir || collator.compare(a.name, b.name));
+}
 
 function matches(r) {
   if (filters.repo && r.source !== filters.repo) return false;
   if (filters.cat && r.type !== filters.cat) return false;
-  if (filters.scope && (r.scope || 'unknown') !== filters.scope) return false;
-  if (filters.tile && !TILES[filters.tile](r)) return false;
+  if (filters.loc && locationOf(r) !== filters.loc) return false;
   if (!filters.q) return true;
   return [r.dependency, r.source, r.chart, r.path, r.current_version, r.latest_version, r.current_resolved,
     r.tag_kind, ...(r.skipped || []).map((s) => s.tag)]
@@ -382,327 +339,316 @@ function matches(r) {
     .includes(filters.q);
 }
 
-// One group per dependency, holding one line per distinct current tag with every workload using it.
-function buildGroups(rows) {
-  const groups = new Map();
-  for (const r of rows) {
-    const key = `${r.type}|${r.dependency}`;
-    if (!groups.has(key)) groups.set(key, { key, type: r.type, dependency: r.dependency, lines: new Map() });
-    const lines = groups.get(key).lines;
-    const tag = r.current_version || '';
-    if (!lines.has(tag)) lines.set(tag, []);
-    lines.get(tag).push(r);
-  }
-  return [...groups.values()].map((g) => {
-    const lines = [...g.lines.values()].map((rs) => {
-      rs.sort((a, b) => rankOf(stateOf(a)) - rankOf(stateOf(b)));
-      return { lead: rs[0], users: rs, state: stateOf(rs[0]), acked: rs.every((r) => r.acked) };
-    }).sort((a, b) => rankOf(a.state) - rankOf(b.state) || String(a.lead.current_version).localeCompare(String(b.lead.current_version)));
-    return { ...g, lines, state: worst(lines.map((l) => l.state)), acked: lines.every((l) => l.acked) };
-  }).sort(sortGroups);
-}
+const typeLabel = (id) => CATS.find((c) => c.id === id)?.label || id || 'Other';
+const uniq = (list) => [...new Set(list)].sort(collator.compare);
 
-// ---------- summary and filters ----------
+// The repositories as the last scan left them.
+const repositories = () => status.repositories || [];
+const repoSkipped = (repo) => (status.repo_skipped || []).find((s) => s.repo === repo)?.skipped || [];
+const repoError = (repo) => (status.repo_errors || []).find((e) => e.repo === repo);
+const skippedTotal = (list) => list.reduce((n, s) => n + (s.count || 1), 0);
 
-// The chips count what they would show: within the chosen repository and reference kind.
-function updateStats() {
-  const rows = scoped().filter((r) => !filters.cat || r.type === filters.cat);
-  for (const chip of document.querySelectorAll('#stats [data-tile]')) {
-    const tile = chip.dataset.tile;
-    const n = rows.filter(TILES[tile]).length;
-    $(`s-${tile}`).textContent = n;
-    chip.hidden = n === 0 && filters.tile !== tile;
-    chip.setAttribute('aria-pressed', String(filters.tile === tile));
+// Every repository keeps its own runs, so a scan is rebuilt from them: a new one starts when a repository comes round again.
+function scans() {
+  const runs = repositories().flatMap((r) => (r.history || []).map((h) => ({ ...h, repo: r.repo })))
+    .sort((a, b) => new Date(a.time) - new Date(b.time));
+  const out = [];
+  for (const run of runs) {
+    let scan = out[out.length - 1];
+    if (!scan || scan.repos.has(run.repo)) {
+      scan = { repos: new Set(), checked: 0, outdated: 0, failed: 0, broken: [] };
+      out.push(scan);
+    }
+    scan.repos.add(run.repo);
+    scan.time = run.time;
+    for (const k of ['checked', 'outdated', 'failed']) scan[k] += run.counts[k];
+    if (run.phase !== 'Succeeded') scan.broken.push(run.repo);
   }
-}
-
-// Each kind link counts its available updates within the chosen repository, as the Updates chip does.
-function updateSidebar() {
-  const counted = scoped().filter(TILES.updates);
-  const byCat = (id) => counted.filter((r) => !id || r.type === id).length;
-  $('c-all').textContent = byCat('') || '';
-  for (const c of CATS) $(`c-${c.id}`).textContent = byCat(c.id) || '';
-  for (const link of document.querySelectorAll('.rail-item[data-cat]')) {
-    link.setAttribute('aria-pressed', String(link.dataset.cat === filters.cat));
-  }
-  for (const link of document.querySelectorAll('.rail-item[data-view]')) {
-    link.setAttribute('aria-pressed', String(link.dataset.view === prefs.view));
-  }
-  const repos = new Set(results.map((r) => r.source).filter(Boolean));
-  $('meta-scope').textContent = filters.repo || `all repositories (${repos.size})`;
-}
-
-function renderCount(rows, groups) {
-  $('shown-count').textContent = (rows.length === results.length
-    ? `${results.length} checks` : `${rows.length} of ${results.length} checks`)
-    + ` · ${plural(groups.length, 'dependency', 'dependencies')}`;
+  return out;
 }
 
 // The scanner's clock: last_scan_at is the latest attempt, last_success_at the latest successful run.
 function renderLastScan() {
   $('last-scan-text').textContent = status.last_scan_at ? relTime(status.last_scan_at) : 'never';
   $('last-success-text').textContent = status.last_success_at ? relTime(status.last_success_at) : 'never';
+  $('last-success').hidden = status.last_success_at === status.last_scan_at;
 }
 
 // ---------- rendering ----------
 
 function render() {
-  // A repository that no longer has results drops out of the filter, and the URL always says what is on screen.
-  if (filters.repo && !results.some((r) => r.source === filters.repo)) filters.repo = '';
-  syncHash();
-  updateStats();
+  if (!PAGES[view].only || !results.length) { visibleItems.clear(); openDep = ''; }
   renderLastScan();
-  const rows = results.filter(matches);
-  const groups = buildGroups(rows);
-  currentGroups = groups.filter((g) => g.state === 'ok');
-  updateSidebar();
-  renderRepoLinks();
-  renderCount(rows, groups);
+  renderNav();
+  setPage(!loaded ? '<p class="empty">Loading results</p>'
+    : results.length || repositories().length ? PAGES[view].draw()
+      : '<p class="empty">Start a scan to see what is behind.</p>');
+  renderDrawer();
+  syncHash();
+}
 
-  if (!groups.length) {
-    setTables(`<section class="card"><div class="empty-state">${ic('search')}
-      <p>${results.length ? 'Nothing matches the current filters.' : 'No scan results yet — start a scan.'}</p></div></section>`);
-    return;
+function renderNav() {
+  const review = !!PAGES[view].only;
+  $('heading').textContent = review ? 'Dependency review' : PAGES[view].label;
+  $('nav').innerHTML = [['updates','Review'], ['repos','Repositories'], ['history','History']].map(([id,label]) =>
+    `<button type="button" data-view="${id}"${(id === 'updates' ? review : id === view) ? ' aria-current="page"' : ''}>${label}</button>`).join('');
+  const failed = (status.repo_errors || []).length;
+  $('health').textContent = !repositories().length ? 'No scan yet'
+    : failed ? `${plural(failed, 'repository', 'repositories')} failed` : 'All repositories scanned';
+}
+
+// setPage swaps the page, applies the sizes a style attribute may not carry and gives a control that had the focus it back.
+function setPage(html) {
+  const page = $('page');
+  const had = page.contains(document.activeElement) ? document.activeElement : null;
+  const focusedKey = had?.closest('tr.dep')?.dataset.key;
+  const drawer = $('drawer');
+  page.innerHTML = html;
+  (page.querySelector('.columns') || document.body).append(drawer);
+  for (const el of page.querySelectorAll('[data-share]')) el.style.setProperty('flex-grow', el.dataset.share);
+  if (had) {
+    const id = JSON.stringify(had.dataset);
+    [...page.querySelectorAll(had.tagName)].find((el) => JSON.stringify(el.dataset) === id && (!focusedKey || el.closest('tr.dep')?.dataset.key === focusedKey))?.focus({ preventScroll: true });
   }
-  if (prefs.view === 'category') {
-    setTables(renderByCategory(groups));
-    return;
+  tableRows()[cursor]?.classList.add('is-cursor');
+}
+
+const pageHead = (sub) => `<p class="page-head">${esc(sub)}</p>`;
+const card = (title, body, extra) => `<section class="card"><header><h2>${esc(title)}</h2>${extra || ''}</header>${body}</section>`;
+// A control that opens a page, narrowed by one filter when it names one.
+const link = (to, name, value) => `type="button" data-view="${to}"${name ? ` data-filter="${name}" data-value="${esc(value)}"` : ''}`;
+const statusTag = (key) => `<span class="tag is-${key}">${STATUS.find((s) => s.key === key).short}</span>`;
+
+function reviewSummary() {
+  const updates = items.filter(isUpdate);
+  const sizes = STATUS.filter((s) => countOf(updates, s.key)).map((s) =>
+    `<button ${link('updates', 'status', s.key)} class="tag is-${s.key}">${countOf(updates, s.key)} ${s.short}</button>`).join('');
+  return `<section class="summary card"><div><h2>Pending updates</h2>
+    <div class="number"><b>${updates.length}</b> of ${plural(items.length, 'dependency', 'dependencies')}</div>
+    ${stackHTML(updates)}<div class="sizes">${sizes}</div></div>
+    <div><h2>Outdated references per scan</h2>${scans().length ? chartHTML('outdated') : '<p class="empty">No history yet</p>'}</div></section>`;
+}
+
+function listPage() {
+  const list = items.filter(PAGES[view].only);
+  const shown = narrowed();
+  visibleItems = new Map(shown.map((it) => [it.key, it]));
+  const match = openDep && shown.find((it) => it.key === openDep || it.key.startsWith(openDep + '|'));
+  if (match) openDep = match.key;
+  else {
+    openDep = !closed && shown.length && matchMedia('(min-width: 1051px)').matches ? shown[0].key : '';
   }
-  if (prefs.view === 'repo') {
-    setTables(renderByRepository(rows));
-    return;
+  const active = Object.values(filters).some(Boolean);
+  const statuses = STATUS.filter((s) => list.some((it) => it.status === s.key)).map((s) => [s.key, s.label]);
+  const uses = list.flatMap((it) => it.uses);
+  const tabs = Object.entries(PAGES).filter(([, p]) => p.only).map(([id,p]) =>
+    `<button ${link(id)} aria-pressed="${view === id}">${p.label} <b>${items.filter(p.only).length}</b></button>`).join('');
+  const cols = view === 'look' ? ['name','from','status','what'] : ['name','from','to','status','since'];
+  return reviewSummary() + `<div class="tools"><div class="tabs">${tabs}</div>
+    <div class="filters">
+    ${pickHTML('repo', 'All repositories', uniq(uses.map((r) => r.source)).map((r) => [r, r]))}
+    ${pickHTML('status', 'All statuses', statuses)}
+    ${pickHTML('cat', 'All types', uniq(uses.map((r) => r.type)).map((t) => [t, typeLabel(t)]))}
+    ${pickHTML('loc', 'All locations', uniq(uses.map(locationOf)).map((l) => [l, l]))}
+    <button class="btn" type="button" data-export>Export CSV</button></div></div>
+    ${active ? `<p class="match-count">${shown.length} of ${list.length} · <button class="text-btn" type="button" data-clear>Clear filters</button></p>` : ''}
+    <div class="columns"><section class="card">
+    ${shown.length ? tableHTML(cols, shown) : `<p class="empty">${active ? 'Nothing matches your search or filters.' : view === 'updates' ? 'No pending updates.' : 'Nothing here.'}</p>`}
+    </section></div>
+    <div class="pair">${card('Status by location', locationsHTML())}${card('By type', typesHTML())}</div>`;
+}
+
+const narrowed = () => {
+  const pool = filters.q || filters.repo || filters.cat || filters.loc ? buildItems(results.filter(matches)) : items;
+  return sortItems(pool.filter((it) => PAGES[view].only(it) && (!filters.status || it.status === filters.status)));
+};
+
+// Redrawn with the page; the chosen value stays offered even when nothing has it any more.
+function pickHTML(name, all, options) {
+  const value = filters[name];
+  if (value && !options.some(([v]) => v === value)) options.push([value, value]);
+  return `<select data-pick="${name}" aria-label="${all}">${[['', all], ...options]
+    .map(([v, text]) => `<option value="${esc(v)}"${v === value ? ' selected' : ''}>${esc(text)}</option>`).join('')}</select>`;
+}
+
+const COLUMNS = {
+  name: ['Dependency', nameHTML],
+  type: ['Type', (it) => esc(typeLabel(it.lead.type))],
+  from: ['In use', (it) => esc(it.lead.current_version || 'no tag')],
+  to: ['Available', (it) => (isUpdate(it) ? `<b>${esc(it.lead.latest_version)}</b>` : '')],
+  status: ['Status', (it) => statusTag(it.status) + sideNote(it)],
+  since: ['Waiting', (it) => (it.since ? `<span title="outdated since ${esc(day(it.since))}">${daysSince(it.since) ? plural(daysSince(it.since), 'day') : 'Today'}</span>` : '')],
+  loc: ['Location', (it) => esc(locationOf(it.lead)).replaceAll('/', '/<wbr>') + (it.uses.length > 1 ? `<small>Used in ${it.uses.length} places</small>` : '')],
+  what: ['What happened', (it) => esc(lookText(it))],
+};
+
+function tableHTML(cols, list) {
+  return `<div class="table-wrap"><table class="deps"><thead><tr>${cols.map((c) => {
+    const on = prefs.sort === c;
+    return `<th aria-sort="${on ? (prefs.dir > 0 ? 'ascending' : 'descending') : 'none'}"><button type="button" data-sort="${c}">${COLUMNS[c][0]}${ic('expand_more')}</button></th>`;
+  }).join('')}</tr></thead><tbody>${list.map((it) => rowHTML(it, cols)).join('')}</tbody></table></div>`;
+}
+
+function rowHTML(it, cols) {
+  return `<tr class="dep${it.acked ? ' is-acked' : ''}${it.key === openDep ? ' is-open' : ''}" data-key="${esc(it.key)}">${cols.map((c) => `<td class="c-${c}">${COLUMNS[c][1](it)}</td>`).join('')}</tr>`;
+}
+
+function nameHTML(it) {
+  const full = String(it.lead.dependency);
+  return `<button class="row-link" type="button" aria-expanded="${it.key === openDep}"><span class="mark">${logo(it.lead.type)}</span><span><b>${esc(it.name)}</b><small>${esc(it.lead.source)} / ${full === it.name ? esc(typeLabel(it.lead.type)) : esc(full).replaceAll('/', '/<wbr>')}</small></span></button>`;
+}
+
+// What an update's own status leaves out: an image that moved as well, a use that failed, silenced alerts.
+function sideNote(it) {
+  const notes = [];
+  if (isUpdate(it) && it.uses.some((r) => r.digest_changed)) notes.push('Image moved');
+  if (it.status !== 'error' && it.uses.some((r) => r.check_error)) notes.push('Partly failed');
+  if (it.acked) notes.push('Acknowledged');
+  return notes.length ? `<small>${notes.join(', ')}</small>` : '';
+}
+
+function lookText(it) {
+  const failed = it.uses.find((r) => r.check_error);
+  if (failed) return `The lookup failed: ${errLabel(failed.check_error_kind)}`;
+  if (it.uses.some((r) => r.digest_changed)) return 'Same tag, different image than before';
+  const n = it.uses.reduce((n,r) => Math.max(n, r.skipped?.length || 0), 0);
+  return n ? `${plural(n, 'newer tag')} rejected as stray` : '';
+}
+
+// ---------- charts ----------
+
+// One bar split by status; the figures are in the label, the tooltip and the text beside it.
+function stackHTML(list) {
+  const parts = STATUS.map((s) => [s, countOf(list, s.key)]).filter(([, n]) => n);
+  return `<div class="stack" role="img" aria-label="${parts.map(([s, n]) => `${s.label}: ${n}`).join(', ')}">${parts
+    .map(([s, n]) => `<span class="is-${s.key}" data-share="${n}" data-tip="${s.label}: ${n} of ${list.length}"></span>`).join('')}</div>`;
+}
+
+function locationsHTML() {
+  const groups = new Map();
+  for (const row of results) {
+    const loc = locationOf(row);
+    if (!groups.has(loc)) groups.set(loc, []);
+    groups.get(loc).push(row);
   }
-  setTables(renderByAttention(groups));
+  const rows = [...groups].map(([loc, group]) => [loc, buildItems(group)])
+    .map(([loc, list]) => [loc, list, list.filter(isUpdate).length])
+    .sort((a, b) => b[2] - a[2] || b[1].length - a[1].length);
+  const more = rows.length - OVERVIEW_ROWS;
+  return `<div class="table-wrap"><table><thead><tr><th>Location</th><th>Dependencies</th><th class="wide">Status</th><th>Updates</th></tr></thead><tbody>${rows.slice(0, OVERVIEW_ROWS)
+    .map(([loc, list, n]) => `<tr><td><button class="text-btn" ${link('all', 'loc', loc)}>${esc(loc)}</button></td><td>${list.length}</td><td>${stackHTML(list)}</td><td>${n || 'None'}</td></tr>`).join('')}</tbody></table></div>`
+    + (more > 0 ? `<p class="card-note">and ${plural(more, 'more location')}, in the location filter of All dependencies</p>` : '');
 }
 
-// setTables swaps the tables and redraws the j/k cursor over the new rows.
-function setTables(html) {
-  $('tables').innerHTML = html;
-  const rows = document.querySelectorAll('#tables tr.grp-row');
-  if (cursor >= 0 && cursor < rows.length) rows[cursor].classList.add('is-cursor');
+function typesHTML() {
+  return `<div class="bars">${uniq(items.map((it) => it.lead.type)).map((t) => [t, items.filter((it) => it.lead.type === t)]).sort((a, b) => b[1].length - a[1].length)
+    .map(([t, list]) => `<button ${link('all', 'cat', t)}><span>${esc(typeLabel(t))}</span>${stackHTML(list)}<span>${list.length}</span></button>`).join('')}</div>`;
 }
 
-function renderByAttention(groups) {
-  const attention = groups.filter((g) => g.state !== 'ok');
-
-  const head = attention.length
-    ? card('ic:bolt', 'Needs attention', plural(checksOf(attention), 'check'), tableHTML(attention), updatesOf(attention))
-    : card('ic:done_all', 'Nothing needs attention', '',
-      `<div class="empty-state">${ic('check_circle')}<p>All ${plural(checksOf(groups), 'check')} up to date.</p></div>`);
-  return currentGroups.length ? head + currentCard(currentGroups) : head;
-}
-
-// Up to date stays reachable but out of the way: a collapsed card that fills itself on open.
-function currentCard(current) {
-  const open = prefs.showCurrent;
-  return `<details class="card flush" id="card-current"${open ? ' open' : ''}>
-  <summary class="cardhead"><span class="title">${ic('expand_more', 'caret')}Up to date</span>
-    <div class="spacer"></div>
-    <span class="card-sub">${plural(current.length, 'dependency', 'dependencies')} · ${plural(checksOf(current), 'check')}</span></summary>
-  <div data-body>${open ? tableHTML(current) : ''}</div>
-</details>`;
-}
-
-const checksOf = (groups) => groups.reduce((n, g) => n + g.lines.reduce((m, l) => m + l.users.length, 0), 0);
-// The references with an update available, counted as the Updates chip and the rail count them.
-const updatesOf = (groups) => groups.flatMap((g) => g.lines.flatMap((l) => l.users)).filter(TILES.updates).length;
-
-function renderByCategory(groups) {
-  const order = (id) => { const i = CATS.findIndex((c) => c.id === id); return i < 0 ? 99 : i; };
-  const types = [...new Set(groups.map((g) => g.type))].sort((a, b) => order(a) - order(b));
-  return types.map((type) => {
-    const meta = CATS.find((c) => c.id === type) || { label: type || 'Uncategorised', blurb: '' };
-    const gs = groups.filter((g) => g.type === type);
-    const sub = [meta.blurb, plural(checksOf(gs), 'check')].filter(Boolean).join(' · ');
-    return card(logo(type, true) || 'ic:help_outline', meta.label, sub, tableHTML(gs), updatesOf(gs));
+// Hollow points mark incomplete scans.
+function chartHTML(key) {
+  const list = scans().slice(-CHART_SCANS);
+  const max = Math.max(1, ...list.map((s) => s[key]));
+  const points = list.map((s, i) => [list.length === 1 ? 300 : 14 + i * 572 / (list.length - 1), 92 - s[key] * 66 / max]);
+  const path = 'M' + points.map((p) => p.join(' ')).join(' L');
+  const dots = list.map((s,i) => {
+    const [x,y] = points[i];
+    return `<g data-tip="${esc(when(s.time))}: ${s.checked} checked, ${s.outdated} outdated${s.broken.length ? ', incomplete: ' + esc(s.broken.join(', ')) : ''}">
+      <circle class="${s.broken.length ? 'is-partial' : ''}" cx="${x}" cy="${y}" r="5"/>
+      <text x="${x}" y="${y-11}">${s[key]}</text></g>`;
   }).join('');
+  return `<svg class="trend" role="img" aria-label="${key} per scan: ${list.map((s) => s[key]).join(', ')}" viewBox="0 0 600 106">
+    <path class="grid" d="M14 26H586M14 59H586M14 92H586"/><path d="${path}"/>${dots}</svg>
+    <div class="chart-ends"><span>${esc(when(list[0].time))}</span>${list.length > 1 ? `<span>${esc(when(list.at(-1).time))}</span>` : ''}</div>
+    ${list.some((s) => s.broken.length) ? '<p class="card-note">Hollow points mark incomplete scans.</p>' : ''}`;
 }
 
-// One card per repository; a dependency can live in several, so each card regroups its own rows. Recorded skips get a line under the head.
-function renderByRepository(rows) {
-  const repos = [...new Set(rows.map((r) => r.source).filter(Boolean))].sort();
-  return repos.map((repo) => {
-    const gs = buildGroups(rows.filter((r) => r.source === repo));
-    const sk = repoSkipped(repo);
-    const note = sk
-      ? `<div class="repo-skipped" title="${esc(skippedTip(sk))}">${plural(skippedTotal(sk), 'reference')} skipped — no registry can answer</div>`
-      : '';
-    const err = repoError(repo);
-    const dot = err
-      ? `<span class="fail-dot" aria-hidden="true" title="${esc(`${errLabel(err.kind)}${err.message ? ` — ${err.message}` : ''}`)}"></span>`
-      : '';
-    return card('ic:inventory', repo, plural(checksOf(gs), 'check'), note + tableHTML(gs), updatesOf(gs), dot);
+// ---------- repositories and history ----------
+
+const outcome = (ok, text, title) => `<span class="outcome ${ok ? 'is-good' : 'is-bad'}"${title ? ` title="${esc(title)}"` : ''}>${ok ? ic('check_circle') : ic('error')}${esc(text)}</span>`;
+
+function reposPage() {
+  const repos = repositories();
+  const failed = (status.repo_errors || []).length;
+  const rows = repos.map((r) => {
+    const err = repoError(r.repo);
+    return `<tr><td><button class="text-btn" ${link('all', 'repo', r.repo)}>${esc(r.repo)}</button></td>
+      <td>${err ? outcome(false, `Failed: ${errLabel(err.kind)}`, err.message) : outcome(true, 'Succeeded')}</td>
+      <td>${esc(when(r.last_scan_at))}</td><td>${r.duration_seconds ? `${Math.max(1, Math.round(r.duration_seconds))} s` : ''}</td>
+      <td>${r.counts.checked}</td><td>${r.counts.outdated}</td><td>${r.counts.failed}</td><td>${skippedTotal(repoSkipped(r.repo))}</td></tr>`;
   }).join('');
+  return pageHead(`${plural(repos.length, 'repository', 'repositories')}, ${failed || 'none'} failed in the latest scan`)
+    + card('Latest scan', `<div class="table-wrap"><table><thead><tr><th>Repository</th><th>Result</th><th>Scanned</th><th>Took</th><th>Checked</th><th>Outdated</th><th>Failed</th><th>Skipped</th></tr></thead><tbody>${rows}</tbody></table></div>`
+      + `<p class="card-note">Counted once for every place a dependency is used.${failed ? ' A failed repository keeps the figures of its last good scan.' : ''}</p>`)
+    + repos.filter((r) => repoSkipped(r.repo).length).map((r) => card(`Not checked in ${r.repo}`,
+      `<div class="table-wrap"><table><thead><tr><th class="wide">Name</th><th>Why no registry can answer for it</th><th>Times</th></tr></thead><tbody>${repoSkipped(r.repo)
+        .map((s) => `<tr><td>${esc(s.name)}</td><td>${esc(s.reason)}</td><td>${s.count || 1}</td></tr>`).join('')}</tbody></table></div>`)).join('');
 }
 
-// mark is an icon name with an "ic:" prefix, or the logo markup itself; updates is the pill beside the title, hidden at 0; headHTML adds markup after the title.
-function card(mark, title, subHTML, body, updates, headHTML) {
-  const glyph = mark.startsWith('ic:') ? ic(mark.slice(3)) : mark;
-  return `<section class="card flush">
-  <div class="cardhead">${glyph}<h2>${esc(title)}</h2>${headHTML || ''}${updates ? `<span class="count" title="${plural(updates, 'available update')}">${updates}</span>` : ''}<div class="spacer"></div>${subHTML ? `<span class="card-sub">${subHTML}</span>` : ''}</div>
-  ${body}
-</section>`;
+function historyPage() {
+  const list = scans();
+  if (!list.length) return pageHead('') + '<p class="empty">No scan has been recorded yet.</p>';
+  return pageHead(`The last ${plural(list.length, 'scan')}, all repositories together`)
+    + `<div class="pair">${card('Outdated references', chartHTML('outdated'))}${card('References checked', chartHTML('checked'))}</div>`
+    + card('Scans', `<div class="table-wrap"><table><thead><tr><th>Finished</th><th>Result</th><th>Repositories</th><th>Checked</th><th>Outdated</th><th>Failed lookups</th></tr></thead><tbody>${[...list].reverse()
+      .map((s) => `<tr><td>${esc(when(s.time))}</td><td>${s.broken.length ? outcome(false, `Failed: ${s.broken.join(', ')}`) : outcome(true, 'Succeeded')}</td><td>${s.repos.size}</td><td>${s.checked}</td><td>${s.outdated}</td><td>${s.failed}</td></tr>`).join('')}</tbody></table></div>`);
 }
 
-// Beyond this many rows a table scrolls inside itself, so its head stays visible.
-const STICKY_ROWS = 15;
+// ---------- details ----------
 
-function tableHTML(groups) {
-  return `<div class="table-wrap${groups.length > STICKY_ROWS ? ' is-long' : ''}"><table class="table">
-  <thead><tr><th class="col-status">Status</th><th>Reference</th><th>Version</th><th class="col-notes">Notes</th><th class="col-caret"></th></tr></thead>
-  <tbody>${groups.map(rowHTML).join('')}</tbody>
-</table></div>`;
+const findItem = (key) => items.find((it) => it.key === key) || (key && items.find((it) => it.key.startsWith(`${key}|`)));
+
+function renderDrawer() {
+  const box = $('drawer');
+  const it = PAGES[view].only && openDep && visibleItems.get(openDep);
+  box.hidden = !it;
+  if (!it) { box.replaceChildren(); return; }
+  const top = box.dataset.shown === it.key ? box.scrollTop : 0;
+  box.dataset.shown = it.key;
+  box.innerHTML = drawerHTML(it);
+  box.scrollTop = top;
 }
 
-function rowHTML(g) {
-  const open = openKey() === g.key;
-  const users = g.lines.flatMap((l) => l.users);
-  const behind = g.lines.filter((l) => l.lead.update_available).length;
-  const caret = open ? 'expand_more' : 'chevron_right';
-  const summary = g.lines.length === 1
-    ? versionsHTML(g.lines[0])
-    : `<span class="vers">${plural(g.lines.length, 'pinned tag')}${behind ? ` · ${behind} behind` : ' · all current'}</span>`;
-
-  return `<tr class="grp-row is-${g.state}${g.acked ? ' is-acked' : ''}${open ? ' is-open' : ''}" data-key="${esc(g.key)}">
-  <td class="col-status"><span class="status-cell"><span class="dot"></span>${esc(STATE_LABEL[g.state])}</span></td>
-  <td>
-    <button class="row-link" type="button" aria-expanded="${open}">${logo(g.type)}${refHTML(g)}</button>
-    <div class="cell-sub">${usedBy(users)}</div>
-  </td>
-  <td>${summary}</td>
-  <td class="col-notes">${badgesHTML(g, users)}</td>
-  <td class="col-caret"><button class="copy-link" type="button" data-copy-link="${esc(g.key)}" aria-label="Copy link to this dependency" title="Copy link to this dependency">${ic('link')}</button><span class="caret">${ic(caret)}</span></td>
-</tr>${open ? `<tr class="detail-row is-${g.state}"><td colspan="5">${drawerHTML(g)}</td></tr>` : ''}`;
-}
-
-// What the age, the drift and a failed lookup add to a row; the state column already names the scope.
-function badgesHTML(g, users) {
-  const badges = [];
-  const since = g.lines.map((l) => l.lead.outdated_since).filter(Boolean).sort()[0];
-  if (since) {
-    const d = daysSince(since);
-    if (d > 0) badges.push(badge(`behind ${d}d`, 'is-update', `outdated since ${day(since)}`, 'schedule'));
-  }
-  const skipped = users.reduce((n, r) => Math.max(n, (r.skipped || []).length), 0);
-  if (skipped) badges.push(badge(`${skipped} skipped`, 'is-skipped', 'tags that looked newer but were rejected as strays — open for the reasons', 'block'));
-  if (users.some((r) => r.digest_changed)) badges.push(badge('digest moved', 'is-drift', 'the tag points at a different image than in the previous scan', 'compare_arrows'));
-  const kinds = [...new Set(users.filter((r) => r.check_error).map((r) => r.check_error_kind || 'other'))];
-  if (kinds.length) badges.push(badge(kinds.length === 1 ? errLabel(kinds[0]) : 'lookup failed', 'is-error', kinds.map(errLabel).join(', '), 'error'));
-  if (g.acked) badges.push(badge('acked', '', 'acknowledged — its outdated alerts are silenced', 'done_all'));
-  return badges.join('') || '<span class="muted">—</span>';
-}
-
-const badge = (text, cls, title, iconName) =>
-  `<span class="badge${cls ? ' ' + cls : ''}"${title ? ` title="${esc(title)}"` : ''}>${iconName ? ic(iconName) : ''}${esc(text)}</span>`;
-
-function versionsHTML(l) {
-  const r = l.lead;
-  if (r.check_error) {
-    return `<span class="vers"><span class="ver err">${esc(r.current_version || 'unknown')}</span>${ic('error')}</span>`;
-  }
-  if (!r.update_available) {
-    return `<span class="vers"><span class="ver">${esc(r.current_version)}</span>${ic('check')}<span class="ver ok">current</span></span>`;
-  }
-  const dist = [distance(r), r.latest_pushed_at ? `pushed ${relTime(r.latest_pushed_at)}` : ''].filter(Boolean).join(' · ');
-  return `<span class="vers"><span class="ver">${esc(r.current_version)}</span>${ic('arrow_forward')}`
-    + `<span class="ver">${diffHTML(r.current_version, r.latest_version, r.scope)}</span>`
-    + (dist ? `<span class="dist">${esc(dist)}</span>` : '') + '</span>';
-}
-
-function usedBy(users) {
-  const names = [...new Set(users.map((r) => r.chart).filter(Boolean))];
-  const shown = names.slice(0, 3).map(esc).join(', ');
-  const more = names.length > 3 ? ` +${names.length - 3} more` : '';
-  const sources = [...new Set(users.map((r) => r.source))];
-  return `${shown}${more}${sources.length ? ` · <span class="muted">${esc(sources.join(', '))}</span>` : ''}`;
-}
-
-// Highlight from the first token that differs: v1.9.1 -> v1.[10.0].
-function diffHTML(cur, latest, scope) {
-  const a = String(cur).split(/(\d+)/);
-  const b = String(latest).split(/(\d+)/);
-  let i = 0;
-  while (i < b.length && a[i] === b[i]) i++;
-  if (i >= b.length) return esc(latest);
-  return esc(b.slice(0, i).join('')) + `<mark class="is-${esc(scope || 'update')}">${esc(b.slice(i).join(''))}</mark>`;
-}
-
-// How far behind: "+436 builds" for build counters, "+1 minor" for versions.
-function distance(r) {
-  if (r.tag_kind === 'build') {
-    const last = (v) => Number((String(v).match(/(\d+)\D*$/) || [])[1]);
-    const d = last(r.latest_version) - last(r.current_version);
-    return d > 0 ? `+${plural(d, 'build')}` : '';
-  }
-  if (r.tag_kind !== 'semver') return '';
-  const core = (v) => ((String(v).match(/\d+(?:\.\d+)*/) || [''])[0]).split('.').map(Number);
-  const a = core(r.current_version);
-  const b = core(r.latest_version);
-  for (let i = 0; i < Math.max(a.length, b.length); i++) {
-    const d = (b[i] || 0) - (a[i] || 0);
-    if (d) return d > 0 ? `+${d} ${['major', 'minor', 'patch'][i] || 'patch'}` : '';
-  }
-  return '';
-}
-
-// ---------- details row ----------
-
-function drawerHTML(g) {
-  return `<div class="detail">${g.lines.map(detailFor).join('')}</div>`;
-}
-
-function detailFor(l) {
-  const r = l.lead;
-  const cands = (r.skipped || []).map((s) => `<div class="cand is-rejected">
-    ${ic('block')}<span class="ver">${esc(s.tag)}</span><span class="cand-verdict">rejected</span>
-    <ul class="reasons">${(s.reasons || []).map((why) => `<li>${ic('close')}<span>${esc(why)}</span></li>`).join('')}</ul>
-  </div>`);
-  if (r.update_available) {
-    cands.push(`<div class="cand is-accepted">${ic('check')}<span class="ver">${esc(r.latest_version)}</span>`
-      + `<span class="cand-verdict">offered${r.latest_pushed_at ? ` · pushed ${esc(day(r.latest_pushed_at))}` : ''}</span></div>`);
-  }
-  cands.push(`<div class="cand is-current">${ic('schedule')}<span class="ver">${esc(r.current_version || '(no tag)')}</span>`
-    + `<span class="cand-verdict">in use${r.current_pushed_at ? ` · pushed ${esc(day(r.current_pushed_at))}` : ''}</span></div>`);
-
+function drawerHTML(it) {
+  const r = it.lead;
+  const failed = it.uses.find((u) => u.check_error);
+  const rejected = [...new Map(it.uses.flatMap((u) => u.skipped || []).map((s) => [s.tag, s])).values()];
+  const muted = (text) => `<span class="muted">${esc(text)}</span>`;
+  const digest = (d) => `${esc(shortDigest(d))} <button class="text-btn" type="button" data-copy="${esc(d)}">Copy digest</button>`;
   const facts = [
-    r.image_digest ? fact('Digest', `<code>${esc(shortDigest(r.image_digest))}…</code> <button class="copy" type="button" data-copy="${esc(r.image_digest)}" title="copy the full digest">${ic('content_copy')}copy</button>`) : '',
-    r.pinned_digest ? fact('Pinned', `<code>${esc(shortDigest(r.pinned_digest))}…</code> <span class="muted">— the manifest pins this image</span>`) : '',
-    r.tag_kind ? fact('Kind', `${ic(KIND_ICON[r.tag_kind] || KIND_ICON.unknown)} ${esc(r.tag_kind)} <span class="muted">— ${esc(KIND_HELP[r.tag_kind] || '')}</span>`) : '',
-    r.current_resolved && r.current_resolved !== r.current_version ? fact('Serves', esc(r.current_resolved)) : '',
-    r.scope ? fact('Scope', esc(r.scope)) : '',
-    r.final_stage ? fact('Stage', `final <span class="muted">— the image this build publishes</span>`) : '',
-    !r.tag_kind && r.protocol ? fact('Source', esc(r.protocol)) : '',
-  ].join('');
+    ['Status', statusTag(it.status) + sideNote(it)],
+    ['What happened', esc(lookText(it))],
+    ['Outdated since', it.since && esc(day(it.since))],
+    ['Released', isUpdate(it) && r.latest_pushed_at && esc(when(r.latest_pushed_at))],
+    ['Type', esc(typeLabel(r.type))],
+    ['Repository', esc(uniq(it.uses.map((u) => u.source)).join(', '))],
+    ['Version style', r.tag_kind && `${esc(r.tag_kind)} ${muted(KIND_HELP[r.tag_kind] || '')}`],
+    ['Points at', r.current_resolved && r.current_resolved !== r.current_version && esc(r.current_resolved)],
+    ['In use since', r.current_pushed_at && `${esc(day(r.current_pushed_at))} ${muted('when this tag was pushed')}`],
+    ['Image digest', r.image_digest && digest(r.image_digest)],
+    ['Pinned digest', r.pinned_digest && digest(r.pinned_digest)],
+    ['Build stage', r.final_stage && 'Final, the image this build publishes'],
+    ['Scanner note', esc(otherNote(r))],
+  ].filter(([, v]) => v);
 
-  const notes = [
-    r.check_error ? `<p class="note is-error">${ic('error')}<span><b>${esc(errLabel(r.check_error_kind))}</b> · ${esc(r.check_error)}</span></p>` : '',
-    r.check_error && errHint(r.check_error_kind) ? `<p class="note">${ic('info')}<span>${esc(errHint(r.check_error_kind))}</span></p>` : '',
-    otherNote(r) ? `<p class="note">${ic('info')}<span>${esc(otherNote(r))}</span></p>` : '',
-    l.users.some((u) => u.digest_changed) ? `<p class="note is-drift">${ic('compare_arrows')}<span>the tag points at a different image than in the previous scan</span></p>` : '',
-  ].join('');
-
-  const title = `${esc(r.current_version || '(no tag)')}${r.update_available ? ` → ${esc(r.latest_version)}` : ''}`;
-  return `<section class="is-${l.state}">
-  <h4>${title}</h4>
-  ${(r.skipped || []).length || r.update_available ? `<div class="detail-label">Candidates, newest first</div>${cands.join('')}` : ''}
-  ${notes}
-  ${facts ? `<div class="detail-label">Facts</div><dl class="facts">${facts}</dl>` : ''}
-  <div class="detail-label">Used by</div>
-  <ul class="users">${l.users.map((u) => `<li><span class="user-name">${esc(u.chart || '—')}</span>`
-    + `<span class="muted">${esc(u.source)}${u.path ? ` · ${esc(u.path)}` : ''}</span></li>`).join('')}</ul>
-</section>`;
+  return `<div class="drawer-head">${logo(r.type)}<div><h2>${esc(it.name)}</h2><p class="muted">${esc(r.dependency)}</p></div>
+    <button class="btn is-icon" type="button" data-close aria-label="Close details" title="Close">${ic('close')}</button></div>
+  <div class="versions"><div><span>In use</span><b>${esc(r.current_version || 'no tag')}</b></div>${isUpdate(it) ? `${ic('expand_more')}<div><span>Available</span><b>${esc(r.latest_version)}</b></div>` : ''}</div>
+  <div class="drawer-actions">${isUpdate(it) ? `<button class="btn is-primary" type="button" data-copy="${esc(r.latest_version)}">${ic('content_copy')}Copy new version</button>` : ''}
+    <button class="btn copy-link" type="button" data-copy-link="${esc(it.key)}">${ic('link')}Copy link</button></div>
+  ${failed ? `<div class="alert">${ic('error')}<span><b>${esc(errLabel(failed.check_error_kind))}</b>: ${esc(failed.check_error)}${errHint(failed.check_error_kind) ? `<br>${esc(errHint(failed.check_error_kind))}` : ''}</span></div>` : ''}
+  <h3>${isUpdate(it) ? 'Files to change' : 'Used in'}</h3>
+  <ul>${it.uses.map((u) => `<li><div>${esc(u.path || u.source)}<small>${esc([u.chart, u.source].filter(Boolean).join(', '))}</small></div>${u.path ? `<button class="text-btn" type="button" data-copy="${esc(u.path)}">Copy path</button>` : ''}</li>`).join('')}</ul>
+  <h3>Summary</h3><dl>${facts.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>
+  ${rejected.length ? `<h3>Rejected tags</h3><ul>${rejected.map((s) => `<li>${ic('block')}<div>${esc(s.tag)}<small>${esc((s.reasons || []).join('; '))}</small></div></li>`).join('')}</ul>` : ''}`;
 }
 
-const fact = (k, v) => `<dt>${k}</dt><dd>${v}</dd>`;
-
-// The kind's project logo: a mask beside its label, otherwise named after the kind.
-function logo(type, decorative) {
+// The kind's project logo, named after the kind.
+function logo(type) {
   const cat = CATS.find((c) => c.id === type);
   if (!cat) return '';
   const cls = `icon logo-${cat.logo.replace('.svg', '')}`;
-  return decorative
-    ? `<span class="${cls}" aria-hidden="true"></span>`
-    : `<span class="${cls}" title="${esc(cat.kind)}"></span>`;
+  return `<span class="${cls}" role="img" aria-label="${esc(cat.label)}" title="${esc(cat.label)}"></span>`;
 }
 
 // The note minus the skipped-tag reasons, which the details row already lists.
@@ -716,10 +662,6 @@ function otherNote(r) {
 
 // ---------- interaction ----------
 
-// The URL hash carries the whole view state, so a filtered page can be shared or reloaded.
-const VIEWS = ['attention', 'category', 'repo'];
-let openDep = '';
-
 function parseHash() {
   const out = {};
   for (const part of location.hash.replace(/^#/, '').split('&')) {
@@ -732,21 +674,14 @@ function parseHash() {
 
 // hashParts is the view state as URL parts, without the open dependency.
 function hashParts() {
-  const parts = [];
-  if (prefs.view !== 'attention') parts.push(`view=${encodeURIComponent(prefs.view)}`);
-  if (filters.cat) parts.push(`cat=${encodeURIComponent(filters.cat)}`);
-  if (filters.repo) parts.push(`repo=${encodeURIComponent(filters.repo)}`);
-  if (filters.scope) parts.push(`scope=${encodeURIComponent(filters.scope)}`);
-  if (filters.tile) parts.push(`tile=${encodeURIComponent(filters.tile)}`);
-  if (filters.q) parts.push(`q=${encodeURIComponent(filters.q)}`);
+  const parts = [`view=${view}`];
+  for (const name of Object.keys(filters)) if (filters[name]) parts.push(`${name}=${encodeURIComponent(filters[name])}`);
   return parts;
 }
 
 // syncHash writes what is on screen into the URL; replaceState keeps every keystroke out of the history.
 function syncHash() {
-  const parts = hashParts();
-  if (openDep) parts.push(`dep=${encodeURIComponent(openDep)}`);
-  history.replaceState(null, '', parts.length ? `#${parts.join('&')}` : location.pathname + location.search);
+  history.replaceState(null, '', linkURL(openDep));
 }
 
 // linkURL is the shareable address of the current view with one dependency open.
@@ -756,108 +691,165 @@ function linkURL(key) {
   return location.origin + location.pathname + location.search + (parts.length ? `#${parts.join('&')}` : '');
 }
 
-// applyHash restores the URL state into the page, including the controls render does not draw.
+// applyHash restores the URL state; a filter without a page means the list it can narrow.
 function applyHash() {
   const h = parseHash();
-  if (VIEWS.includes(h.view)) prefs.view = h.view;
-  filters.cat = h.cat || '';
-  filters.repo = h.repo || '';
-  filters.scope = h.scope || '';
-  filters.tile = h.tile && TILES[h.tile] ? h.tile : '';
-  filters.q = (h.q || '').toLowerCase();
-  openDep = h.dep || '';
+  for (const name of Object.keys(filters)) filters[name] = h[name] || '';
+  filters.q = filters.q.toLowerCase();
+  if (!STATUS.some((s) => s.key === filters.status)) filters.status = '';
+  view = Object.hasOwn(PAGES, h.view || '') ? h.view : Object.values(filters).some(Boolean) ? 'all' : 'updates';
+  closed = false;
+  openDep = findItem(h.dep)?.key || h.dep || '';
+  cursor = -1;
   $('q').value = filters.q;
-  const scope = $('f-scope');
-  scope.value = filters.scope;
-  scope.toggleAttribute('data-default', !filters.scope);
 }
 
-function openKey() {
-  return openDep;
+// go opens a page with only the given filters, as a step the browser's Back button undoes.
+function go(to, only) {
+  history.pushState(null, '', location.href);
+  closed = false;
+  view = to;
+  for (const name of Object.keys(filters)) filters[name] = only?.[name] || '';
+  $('q').value = document.activeElement === $('q') ? $('q').value : filters.q;
+  openDep = '';
+  cursor = -1;
+  render();
+  window.scrollTo(0, 0);
 }
 
 function setOpen(key) {
+  const was = findItem(openDep)?.key;
+  const inside = $('drawer').contains(document.activeElement);
+  closed = !key;
   openDep = key;
+  for (const row of tableRows()) {
+    const active = row.dataset.key === key;
+    row.classList.toggle('is-open', active);
+    row.querySelector('.row-link').setAttribute('aria-expanded', String(active));
+  }
+  renderDrawer();
   syncHash();
-  render();
+  // Closing from inside the panel hands the focus back to the row it belongs to.
+  if (key && innerWidth <= 1050) $('drawer').querySelector('[data-close]')?.focus();
+  if (!key && inside) tableRows().find((r) => r.dataset.key === was)?.querySelector('.row-link').focus({ preventScroll: true });
 }
 
-async function onTablesClick(e) {
-  const copy = e.target.closest('.copy');
-  if (copy) {
-    try {
-      await navigator.clipboard.writeText(copy.dataset.copy);
-      toast('ok', 'digest copied');
-    } catch {
-      toast('err', 'clipboard unavailable');
-    }
-    return;
+function onClick(e) {
+  const at = (sel) => e.target.closest(sel);
+  if (!at('#theme-menu') || at('[data-theme-set]')) $('theme-menu').open = false;
+  let el;
+  if ((el = at('[data-theme-set]'))) return setTheme(el.dataset.themeSet);
+  if ((el = at('[data-copy]'))) return copy(el.dataset.copy, `Copied ${el.dataset.copy}`);
+  if ((el = at('[data-copy-link]'))) return copy(linkURL(el.dataset.copyLink), 'Link copied');
+  if ((el = at('[data-view]'))) return go(el.dataset.view, el.dataset.filter && { [el.dataset.filter]: el.dataset.value });
+  if (at('[data-export]')) return exportCSV();
+  if (at('[data-close]')) return setOpen('');
+  if ((el = at('[data-sort]'))) {
+    prefs.dir = prefs.sort === el.dataset.sort ? -prefs.dir : 1;
+    prefs.sort = el.dataset.sort;
+    savePrefs();
+    return render();
   }
-  const copyLink = e.target.closest('[data-copy-link]');
-  if (copyLink) {
-    try {
-      await navigator.clipboard.writeText(linkURL(copyLink.dataset.copyLink));
-      toast('ok', 'link copied');
-    } catch {
-      toast('err', 'clipboard unavailable');
-    }
-    return;
+  if (at('[data-clear]')) {
+    for (const name of Object.keys(filters)) filters[name] = '';
+    $('q').value = '';
+    return render();
   }
-  const row = e.target.closest('tr.grp-row');
-  if (row) setOpen(openKey() === row.dataset.key ? '' : row.dataset.key);
+  // Selecting a version to copy it by hand is not a click on the row.
+  if ((el = at('#page [data-key]')) && !String(getSelection())) return setOpen(openDep === el.dataset.key ? '' : el.dataset.key);
+  return undefined;
 }
+
+function onKey(e) {
+  if (e.key === 'Escape' && $('theme-menu').open) { $('theme-menu').open = false; return; }
+  if (e.key === 'Escape' && openDep) { setOpen(''); return; }
+  if (e.metaKey || e.ctrlKey || e.altKey || /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName)) return;
+  if (e.key === '/') { e.preventDefault(); $('q').focus(); }
+  if (e.key === 'r' && canScan()) { e.preventDefault(); triggerScan(); }
+  if (e.key === 'j' || e.key === 'k') { e.preventDefault(); moveCursor(e.key === 'j' ? 1 : -1); }
+  if (e.key === 'Enter' && !/^(BUTTON|A|SUMMARY)$/.test(e.target.tagName)) enterCursor();
+}
+
+// Appearance: theme.js applied the stored choice before the page painted; this keeps the menu in step.
+function setTheme(value) {
+  const root = document.documentElement;
+  if (value === 'system') root.removeAttribute('data-theme');
+  else root.setAttribute('data-theme', value);
+  try { localStorage.setItem('update-checker-theme', value === 'system' ? '' : value); } catch { /* storage refused */ }
+  syncAppearance();
+}
+
+async function copy(text, done) {
+  try {
+    await navigator.clipboard.writeText(text);
+    toast('ok', done);
+  } catch {
+    toast('err', 'Clipboard unavailable');
+  }
+}
+
+// exportCSV saves the rows the page is about. A cell a spreadsheet would run as a formula is quoted as text: names come from scanned repositories.
+function exportCSV() {
+  const list = narrowed();
+  const cell = (v) => `"${String(v == null ? '' : v).replace(/^[=+\-@\t\r]/, "'$&").replaceAll('"', '""')}"`;
+  const rows = [['Dependency', 'Type', 'In use', 'Available', 'Status', 'Outdated since', 'Repositories', 'Files'],
+    ...list.map((it) => [it.lead.dependency, typeLabel(it.lead.type), it.lead.current_version, isUpdate(it) ? it.lead.latest_version : '',
+      STATUS.find((s) => s.key === it.status).label, it.since, uniq(it.uses.map((u) => u.source)).join(' '), it.uses.map((u) => u.path).filter(Boolean).join(' ')])];
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([rows.map((r) => r.map(cell).join(',')).join('\r\n')], { type: 'text/csv' }));
+  a.download = `${view}.csv`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  toast('ok', `Exported ${plural(list.length, 'row')}`);
+}
+
+const tableRows = () => [...document.querySelectorAll('#page tr.dep')];
 
 // paintCursor marks the cursor row and scrolls it into view; block is how far the scroll may move.
 function paintCursor(block) {
-  const rows = document.querySelectorAll('#tables tr.grp-row');
+  const rows = tableRows();
   for (const r of rows) r.classList.remove('is-cursor');
-  if (cursor >= 0 && cursor < rows.length) {
-    rows[cursor].classList.add('is-cursor');
-    rows[cursor].scrollIntoView({ block });
-  }
+  rows[cursor]?.classList.add('is-cursor');
+  rows[cursor]?.scrollIntoView({ block });
 }
 
 // moveCursor walks the j/k cursor over the visible rows.
 function moveCursor(step) {
-  const rows = [...document.querySelectorAll('#tables tr.grp-row')];
-  if (!rows.length) return;
-  cursor = Math.min(rows.length - 1, Math.max(-1, cursor + step));
+  cursor = Math.min(tableRows().length - 1, Math.max(0, cursor + step));
   paintCursor('nearest');
 }
 
-// revealOpen brings the deep-linked dependency to the top of the view, cursor on it.
+// revealOpen brings the deep-linked dependency to the middle of the view, cursor on it.
 function revealOpen() {
-  if (!openDep) return;
-  const rows = [...document.querySelectorAll('#tables tr.grp-row')];
-  const i = rows.findIndex((r) => r.dataset.key === openDep);
+  if (!parseHash().dep) return;
+  const key = findItem(openDep)?.key;
+  const i = tableRows().findIndex((r) => r.dataset.key === key);
   if (i < 0) return;
   cursor = i;
-  paintCursor('start');
+  paintCursor('center');
 }
 
 // enterCursor opens or closes the row the j/k cursor is on.
 function enterCursor() {
-  const rows = [...document.querySelectorAll('#tables tr.grp-row')];
-  if (cursor < 0 || cursor >= rows.length) return;
-  const key = rows[cursor].dataset.key;
-  setOpen(openKey() === key ? '' : key);
+  const key = tableRows()[cursor]?.dataset.key;
+  if (key) setOpen(openDep === key ? '' : key);
 }
 
-function onCurrentToggled(details) {
-  if (details.id !== 'card-current') return;
-  prefs.showCurrent = details.open;
-  savePrefs();
-  details.querySelector('[data-body]').innerHTML = details.open ? tableHTML(currentGroups) : '';
+function showTip(e) {
+  const el = e.target.closest?.('[data-tip]');
+  const tip = $('tip');
+  tip.textContent = el ? el.dataset.tip : '';
+  if (!el) return;
+  tip.style.setProperty('left', `${Math.min(e.clientX + 12, innerWidth - tip.offsetWidth - 8)}px`);
+  tip.style.setProperty('top', `${Math.min(e.clientY + 18, innerHeight - tip.offsetHeight - 8)}px`);
 }
 
 // ---------- helpers ----------
 
-// Images keep the registry host muted so the image name reads first.
-function refHTML(g) {
-  const dep = String(g.dependency);
-  const at = dep.indexOf('/');
-  if (g.type !== 'image' || at <= 0 || !dep.slice(0, at).includes('.')) return esc(dep);
-  return `<span class="muted">${esc(dep.slice(0, at))}/</span>${esc(dep.slice(at + 1))}`;
+// when is a moment in the viewer's own time zone.
+function when(iso) {
+  const t = new Date(iso);
+  return Number.isFinite(t.getTime()) ? t.toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : iso;
 }
 
 function shortDigest(d) {

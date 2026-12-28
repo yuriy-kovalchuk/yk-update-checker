@@ -260,8 +260,13 @@ func buildRunner(cfg *config.Config, onRepo func(scan.RepoScan) error) (*scan.Ru
 	if cfg.RegistryAuthFile != "" {
 		opts = append(opts, registry.WithRegistryAuthFile(cfg.RegistryAuthFile))
 	}
+	limit := 0
+	if onRepo != nil {
+		limit = report.MaxDependencies
+	}
 	return scan.NewRunner(scan.RunnerOptions{
-		Repos: cfg.Repos,
+		MaxReferences: limit,
+		Repos:         cfg.Repos,
 		NewExtractors: func() []extractor.Extractor {
 			ex := []extractor.Extractor{extractor.NewHelmChart(), extractor.NewFluxCD()}
 			if cfg.ImagesEnabled() {
@@ -269,6 +274,9 @@ func buildRunner(cfg *config.Config, onRepo func(scan.RepoScan) error) (*scan.Ru
 			}
 			if cfg.DockerfilesEnabled() {
 				ex = append(ex, extractor.NewDockerfile())
+			}
+			if cfg.TerraformEnabled() {
+				ex = append(ex, extractor.NewTerraform())
 			}
 			return ex
 		},

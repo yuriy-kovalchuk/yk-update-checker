@@ -1,11 +1,12 @@
 package report
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
+	"maps"
+	"reflect"
 	"strconv"
+	"time"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
@@ -60,7 +61,13 @@ func (w Writer) Repo(ctx context.Context, s scan.RepoScan) error {
 		run.ErrorKind = st.Error.Kind
 	}
 	st.History = append([]Run{run}, st.History...)[:min(len(st.History)+1, max(w.History, 0))]
-	return w.Backend.PutRepositoryScan(ctx, rs)
+	if err := w.Backend.PutRepositoryScan(ctx, rs); err != nil {
+		return err
+	}
+	if s.Err == nil {
+		return scanErr
+	}
+	return nil
 }
 
 // Prune deletes the reports of repositories that are no longer configured.
@@ -77,16 +84,19 @@ func (w Writer) Prune(ctx context.Context, repos []string) error {
 		if keep[rs.Name] || w.foreignOwner(rs.Labels) != "" {
 			continue
 		}
-		deps, err := w.Backend.ListDependencies(ctx, RepoID(rs.Status.Repo))
+		deps, err := w.Backend.ListDependencies(ctx, rs.Status.Repo)
 		if err != nil {
 			return err
 		}
 		for _, d := range deps {
-			if err := w.Backend.DeleteDependency(ctx, d.Name); err != nil {
+			if w.foreignOwner(d.Labels) != "" {
+				continue
+			}
+			if err := w.Backend.DeleteDependency(ctx, d.Name, d.ResourceVersion); err != nil {
 				return err
 			}
 		}
-		if err := w.Backend.DeleteRepositoryScan(ctx, rs.Name); err != nil {
+		if err := w.Backend.DeleteRepositoryScan(ctx, rs.Name, rs.ResourceVersion); err != nil {
 			return err
 		}
 	}
@@ -120,14 +130,17 @@ func (w Writer) foreignOwner(l map[string]string) string {
 // dependencies writes the references that changed and deletes the ones that are gone.
 func (w Writer) dependencies(ctx context.Context, repo string, results []scan.Result, now metav1.Time) (Counts, error) {
 	id := RepoID(repo)
-	stored, err := w.Backend.ListDependencies(ctx, id)
+	stored, err := w.Backend.ListDependencies(ctx, repo)
 	if err != nil {
 		return Counts{}, err
 	}
 	old := make(map[string]Dependency, len(stored))
 	for _, d := range stored {
-		if w.foreignOwner(d.Labels) == "" {
-			old[d.Name] = d
+		old[d.Name] = d
+	}
+	for _, r := range results {
+		if owner := w.foreignOwner(old[DependencyName(r)].Labels); owner != "" {
+			return Counts{}, errkind.Wrap(errkind.Unsupported, fmt.Errorf("dependency belongs to release %q", owner))
 		}
 	}
 	var counts Counts
@@ -155,8 +168,8 @@ func (w Writer) dependencies(ctx context.Context, repo string, results []scan.Re
 		}
 	}
 	for name := range old {
-		if !seen[name] {
-			if err := w.Backend.DeleteDependency(ctx, name); err != nil {
+		if !seen[name] && w.foreignOwner(old[name].Labels) == "" {
+			if err := w.Backend.DeleteDependency(ctx, name, old[name].ResourceVersion); err != nil {
 				return counts, err
 			}
 		}
@@ -200,8 +213,24 @@ func next(r scan.Result, old map[string]Dependency, now metav1.Time) Dependency 
 
 // same reports whether a rescan changed nothing but the check time; server-set metadata is ignored.
 func same(prev, d Dependency) bool {
-	prev.Status.CheckedAt = d.Status.CheckedAt
-	a, _ := json.Marshal([]any{prev.Labels, prev.Status})
-	b, _ := json.Marshal([]any{d.Labels, d.Status})
-	return bytes.Equal(a, b)
+	return maps.Equal(prev.Labels, d.Labels) && reflect.DeepEqual(comparableStatus(prev.Status), comparableStatus(d.Status))
+}
+
+// comparableStatus matches the wire precision of Kubernetes timestamps and omitted empty tag lists.
+func comparableStatus(s DepStatus) DepStatus {
+	s.CheckedAt = metav1.Time{}
+	if len(s.Skipped) == 0 {
+		s.Skipped = nil
+	}
+	s.CurrentPushedAt = wireTime(s.CurrentPushedAt)
+	s.LatestPushedAt = wireTime(s.LatestPushedAt)
+	return s
+}
+
+func wireTime(t *metav1.Time) *metav1.Time {
+	if t == nil {
+		return nil
+	}
+	v := metav1.NewTime(t.UTC().Truncate(time.Second))
+	return &v
 }

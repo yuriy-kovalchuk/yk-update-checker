@@ -411,7 +411,7 @@ func TestSyncDeadlineIsNotDelayedByADescendant(t *testing.T) {
 	dir := t.TempDir()
 	shim := filepath.Join(dir, "git")
 	// A stand-in git that names itself, outlives its deadline, and leaves a child holding the output pipe open.
-	if err := os.WriteFile(shim, []byte("#!/bin/sh\necho shim >&2\nsleep 8 &\nsleep 8\n"), 0o755); err != nil {
+	if err := os.WriteFile(shim, []byte("#!/bin/sh\necho shim >&2\n(sleep 1.5; echo survived > \"$0.survived\") &\nsleep 8\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
@@ -428,6 +428,10 @@ func TestSyncDeadlineIsNotDelayedByADescendant(t *testing.T) {
 	}
 	if errkind.Of(err) != errkind.Timeout {
 		t.Errorf("kind = %q (%v), want timeout", errkind.Of(err), err)
+	}
+	time.Sleep(800 * time.Millisecond)
+	if _, err := os.Stat(shim + ".survived"); !os.IsNotExist(err) {
+		t.Error("git helper survived deadline")
 	}
 	if limit := deadline + outputDrainTimeout + 2*time.Second; elapsed > limit {
 		t.Errorf("Sync took %s, over the %s limit: it waited for the descendant's pipe, not for git", elapsed, limit)

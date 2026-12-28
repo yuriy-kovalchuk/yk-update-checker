@@ -4,6 +4,8 @@ yk-update-checker is a single binary with two commands deployed via a single Hel
 
 ## Commands
 
+The Docker builder uses the target OS and architecture supplied by BuildKit so the Go executable matches the runtime image on arm64 and amd64.
+
 | Subcommand | Typical deployment | Role |
 |---|---|---|
 | `dashboard` | Kubernetes Deployment (1..N replicas) or a local process | Reads the reports (`report.Poller`), serves the API + embedded UI, starts scans on demand (and on an interval locally), exports `/metrics` while it holds the leader Lease |
@@ -127,30 +129,45 @@ without the two disagreeing.
 
 Every failure is classified into one of a small set of kinds (`internal/errkind`): `auth`, `not_found`, `unreachable`, `timeout`, `rate_limited`, `server_error`, `host_key`, `invalid_version`, `too_large`, `unsupported`, `other`. The classification happens where the failure is understood: the registry client maps HTTP status codes (401/403 → `auth`, 404 → `not_found`, 429 → `rate_limited`, 5xx → `server_error`) and its own checks (size caps, a chart missing from its index, a version that matches nothing); `gitsync` maps git's and ssh's output (an unreadable `known_hosts_file` is `host_key`); network errors and expired deadlines are recognised anywhere. The message stays as the detail.
 
-The kind travels as `check_error_kind` on each result, and as `status.error.kind` on the failed `RepositoryScan`, which the dashboard turns into `repo_errors[]` (`repo`, `kind`, `message`) and `last_error_kind` on `/api/status`; `update_checker_dependency_check_failed_info{…,error_kind}` marks each reference the scan could not check. The dashboard turns it into a specific label ("auth failed", "not found", …) with a "what to check" hint, in the result row, the details drawer and the failed-scan banner. `app.js` `ERROR_KINDS` and `TestDashboardKnowsEveryErrorKind` keep the UI and the vocabulary aligned.
+The kind travels as `check_error_kind` on each result, and as `status.error.kind` on the failed `RepositoryScan`, which the dashboard turns into `repo_errors[]` (`repo`, `kind`, `message`) and `last_error_kind` on `/api/status`, beside `repositories[]` with each one's latest scan and history; `update_checker_dependency_check_failed_info{…,error_kind}` marks each reference the scan could not check. The dashboard turns it into a specific label ("auth failed", "not found", …) with a "what to check" hint, in the result row, the details drawer and the failed-scan banner. `app.js` `ERROR_KINDS` and `TestDashboardKnowsEveryErrorKind` keep the UI and the vocabulary aligned.
 
 Fetched registry data (Helm `index.yaml` files, OCI tag lists) is cached in a `registry.IndexCache`, and every scan deduplicates lookups per unique registry URL (singleflight + memoized errors). The cache lives for one scan: each scan is a process of its own, so a TTL would only pin memory between runs.
 
 ## Dashboard UI
 
 The dashboard is a single embedded page (`internal/dashboard/ui/`) with no build step and no
-CDN: Roboto and Roboto Mono are vendored under `/fonts/`, Material icons under
-`/assets/icons/`, CNCF project logos under `/assets/logos/`, and every glyph the page draws
-is one of those SVG files, masked over `currentColor`. Its look is a Material 3 house style:
-colour roles as tokens defined twice (`:root` dark, `[data-theme="light"]`), an app bar over
-a collapsible rail, a row of state filter chips, outlined cards holding tables, and tonal
-chips for state. The page can be read by attention, by reference kind or by repository; the
-rail also lists every repository with its update count and an error dot when its latest scan
-failed. Rows carry a copy-link action for the current filtered view, `j`/`k` and `Enter` walk
-and open rows, a long table scrolls inside itself so its head stays visible, and the Sort
-control switches between urgency and oldest-behind-first; acknowledged references dim and are
-marked "acked". `GET /badge.svg` serves the outdated count as a static shields-style badge —
+CDN: IBM Plex Sans is vendored under `/fonts/`, Material icons under `/assets/icons/`, project logos
+under `/assets/logos/`, and every glyph the page draws is one of those SVG files, masked over
+`currentColor`. The top navigation opens **Review**, **Repositories** and **History**.
+Review combines pending updates, a trend of outdated references and the Updates, Issues and All
+tabs. Issues includes failed lookups, digest changes and rejected tags, even when an update exists.
+On wide screens the selected row stays beside its details. Smaller screens open a dismissible panel.
+Repositories includes failures and every recorded skip. History marks incomplete scans with hollow points.
+
+The dashboard serializes browser polls. When a job stops it allows time for the five-second report
+refresh, then reloads results and retries a failed request. A failed backend read preserves the previous
+snapshot and sets `reports_stale` on `/api/status` until the next successful read. This flag indicates
+a read failure. The timestamps still tell the operator how long ago each scan ran.
+
+Kubernetes lists use pages of 500 objects. Each page is decoded before requesting the next, and only
+a complete read replaces the snapshot. Local scans narrow the filenames by repository prefix before
+checking the repository ID label. The writer checks ownership before applying or pruning dependencies.
+Kubernetes updates recheck the current owner and acknowledgement. Deletes include the observed
+resource version so concurrent label changes cause a conflict.
+
+A row is one dependency at one version, however many files use it, and its status is the most urgent
+of theirs; the counts on Repositories and Scan history are references, one per use, because that is
+what the reports store. The updates come first everywhere (`TestUpdatesComeFirst`). A row opens a
+details panel: both versions, the facts, the files to change, the rejected tags and a copy-link
+action. `j`/`k` and `Enter` walk and open the rows, a column's head sorts by it, and Export CSV saves
+what the page lists, with formula-like cells quoted as text (`TestExportNeutralisesFormulas`).
+Acknowledged references dim and say so. `GET /badge.svg` serves the outdated count as a static shields-style badge —
 green when clean, orange when outdated, red when a major waits — numbers only, cached a minute.
 
 Constraints that are not taste:
 
 - **No `data:` URIs and no inline script or handlers.** The CSP is `default-src 'self'` with
-  `img-src 'self'` and `script-src 'self'`, so a chevron is a CSS gradient and an inline
+  `img-src 'self'` and `script-src 'self'`, so a chevron is an icon file and an inline
   `onclick=` is dropped in silence (`TestNoInlineScriptOrHandlers`).
 - **One glyph, one file.** Every icon is a Material SVG in `internal/dashboard/ui/icons/`,
   served at `/assets/icons/<name>.svg` and drawn by one `.i-NAME` line in `icons.css`; logos
@@ -158,33 +175,26 @@ Constraints that are not taste:
   card). `index.html` names its chrome icons by class, `app.js` builds the rest; both only
   ever use a name that has a rule and a file (`TestDashboardIconsResolve` keeps the three
   in step).
-- **The theme and the rail are set before the first paint.** `theme.js` loads in `<head>`
-  without `defer` and writes `data-theme` (`system` follows the OS and tracks it live) and
-  `data-rail` (`mini` is an icon-only rail, the labels become tooltips); `app.js` is deferred
-  because its output is the data, not the page. The choices are per browser, in
-  `localStorage`; where storage is unavailable they last the page view. The app bar's theme
-  menu is a native `<details>`, so the browser manages its open state, focus and dismissal —
-  no popup code to maintain.
-- **A clickable thing is found by its attribute, not its class.** The state chips carry
-  `data-tile`, a dependency row carries `data-key`, the rail items `data-view`/`data-cat`,
-  the repository links `data-repo`, the theme menu `data-theme-set`/`data-rail-set`; the one
-  delegated listener matches those, so restyling a control cannot silently detach it
-  (`TestSummaryFiguresMatchTheTileFilters` keeps the chips and the `TILES` table in step).
-- **The URL carries the whole view state.** View, repository, kind, scope, active chip,
-  search and the open dependency all live in the hash (`#view=…&repo=…&dep=…`), written with
-  `replaceState` so no keystroke enters the history: a filtered page is a link you can send,
-  and a reload restores it.
-- **Narrow screens reflow instead of scrolling sideways.** Below 900px the rail becomes one
-  horizontally scrollable row above the content (the kind links join it; `display: contents`
-  keeps them part of the rail's flex), the version chip drops out of the bar and the Notes
-  column hides; below 600px the page head stacks and a dependency becomes a stacked row
-  (status with its chips, reference, versions) — the 900px rule that drops that column only
-  applies to widths where the row still fits one line.
-- **The state counts are Material filter chips, not figures.** One chip per `TILES` filter,
-  drawn from the `CHIPS` table beside it (label, glyph, title) so the two cannot drift;
-  a chip whose count is 0 hides unless it is the active filter, and the total is the "N
-  checks" line beside the search, so there is no separate Checked figure. A chip's colour
-  comes from its state's `--state` / `--state-text` / `--state-container` tokens.
+- **The theme is set before the first paint.** `theme.js` loads in `<head>` without `defer` and
+  writes `data-theme` (absent follows the system); `app.js` is deferred because its output is the
+  data, not the page. The choice is per browser, in `localStorage`; where storage is unavailable
+  it lasts the page view. The theme menu is a native `<details>`.
+- **A colour is one `light-dark()` pair.** `tokens.css` defines each role once and `color-scheme`
+  picks the side, so the two schemes cannot drift, and `data-theme` only sets that property. Every status has a text label alongside its colour. `STATUS` in `app.js` is
+  the one list of them (`TestEveryStatusHasAColour`).
+- **No `style` attributes.** `style-src 'self'` drops them in silence; the bars are
+  sized with `style.setProperty` (`TestNoStyleAttributes`). Motion runs only under
+  `prefers-reduced-motion: no-preference`.
+- **A clickable thing is found by its attribute, not its class.** A page link carries `data-view`
+  (with `data-filter`/`data-value` to narrow it), a row `data-key`, a column head `data-sort`, a
+  filter `data-pick`; one delegated listener matches those, so restyling a control cannot detach it.
+- **The URL carries the whole view state.** Page, filters, search and the open dependency live in the
+  hash (`#view=…&repo=…&dep=…`): a filtered page is a link you can send, and a reload restores it.
+  Opening a page adds a history entry, so Back works; everything else uses `replaceState`.
+- **An incomplete scan is drawn hollow.** Each repository stores its own runs, so `scans()` rebuilds a
+  scan from them; a failed repository's run has no counts, and its lower point would otherwise read
+  as an improvement (`TestIncompleteScansAreMarked`).
+- **Narrow screens reflow instead of scrolling sideways.** Below 1051px the details open over the list. At 860px the navigation wraps, and below 640px the dependency table becomes a list of compact rows.
 
 ## Monitoring & alerting
 
@@ -205,7 +215,7 @@ Key metrics (the shipped Grafana dashboard charts all of them, mirroring the UI'
 - `update_checker_last_scan_time` — unix time of the newest successful repository scan over all repositories, read from the `RepositoryScan` resources, so it survives a dashboard restart. The staleness alert relies on it; it is deliberately label-free (see below).
 - `update_checker_repository_scan_failed{source,kind}` — `1` while a repository's latest scan failed, else `0`. Its dependencies keep their previous values, so the outdated metrics look unchanged without this.
 
-Both dashboards filter by repository: the UI's repository links scope its tiles and list, and the Grafana `repo` variable (`label_values(update_checker_dependencies_scanned, source)`, multi-value with All) goes into every panel query. `update_checker_last_scan_time` has no `source` label, so Grafana's *Last scan* panel stays global: it answers "is the scanner alive at all", and labelling it per repository would turn the staleness alert into one alert per repository.
+Both dashboards filter by repository: the UI's repository filter scopes its lists, and the Grafana `repo` variable (`label_values(update_checker_dependencies_scanned, source)`, multi-value with All) goes into every panel query. `update_checker_last_scan_time` has no `source` label, so Grafana's *Last scan* panel stays global: it answers "is the scanner alive at all", and labelling it per repository would turn the staleness alert into one alert per repository.
 
 **Acknowledging** a dependency is a label, not a UI state: `kubectl label dependencies <name> updatechecker.yuriykovalchuk.dev/acknowledged=true`. An acked reference exports neither `dependency_outdated_info` nor `dependency_age_days`, so its alerts resolve on their own; the writer carries the label over when the reference changes, and a new pin is a new object whose ack starts clean. Failed-check and drift series are untouched — an ack silences "this is outdated", not "the scan broke".
 
@@ -219,10 +229,13 @@ The chart ships opt-in CRDs (both disabled by default):
 Each repository is walked once. Repository content is untrusted, so:
 
 - only regular files are read: a committed symlink could otherwise point the scan at a file outside the checkout, or at `/dev/zero`;
-- a file over 10 MiB (`RunnerOptions.MaxFileBytes`) is skipped, not truncated;
+- a file over 10 MiB (`RunnerOptions.MaxFileBytes`) fails the repository with `too_large`;
 - `path:` must be relative (`config.Load`), must exist, and must not leave the checkout through a symlinked directory. Otherwise the repo fails with `not_found` / `unsupported` instead of reporting an empty, "successful" scan.
 
-Skipped files are logged with the reason.
+Walk, read and extractor errors fail the repository and preserve its previous results. Each file
+is released after extracting its references and any deferred Flux fields. The scanner aggregates
+results across repositories only for JSON output. Stored scans reject more than 2,000 references
+before starting registry checks. The writer enforces the same bound and returns the failure to the CLI.
 
 Bounds: two repositories are scanned at a time (two git children fit the memory the 512Mi scan pod
 leaves outside the Go heap), each with `parallel_checks` registry lookups, so at most
@@ -264,8 +277,8 @@ internal/
   kube/                 Connect() (in-cluster config + namespace), Env.Leader (Lease election), Env.Lock (scan Lease)
   errkind/              failure kinds: Wrap where understood, Of anywhere
   dashboard/            GET /, GET /favicon.svg, GET /api/results, GET /api/status, GET /badge.svg, POST /api/scan/trigger, GET /metrics, GET /assets/, GET /fonts/; embeds ui/
-  extractor/            Extractor interface over *File (YAML parsed once) + HelmChart, FluxCD, Images and Dockerfile
-  registry/             version resolution: HTTPS index.yaml, OCI tag listing, container image tags; scope.go (all
+  extractor/            Extractor interface over *File (YAML parsed once) + HelmChart, FluxCD, Images, Dockerfile and Terraform
+  registry/             version resolution: HTTPS index.yaml, OCI tag listing, container image tags, Terraform provider versions; scope.go (all
                         version comparison), vendor.go (one dialect per vendor tag API), client.go (limits, HTTP client)
   metrics/              Collector over a report.Snapshot (leader-gated) mounted at /metrics
   trigger/              Trigger interface; Kubernetes (Job from the CronJob) and Process (child `scan`)
@@ -292,7 +305,7 @@ For each entry in `dependencies[]`:
 
 Chart dependencies on `file://` subcharts or `@alias` / `alias:` repositories are skipped: there is no registry to ask. Image references that are still templates (`${VAR}`, `{{ … }}`, `$(…)`) are skipped for the same reason. So are HelmReleases whose source kind is not `HelmRepository`/`OCIRepository`, whose source is not among the scanned files, and whose chart or version is not pinned.
 
-Every skip is recorded, not dropped: the scan dedupes them per repository (name + reason, with a count), caps the list at `scan.MaxSkippedRefs` (50) and stores it in `RepositoryScan.status.skipped`. `/api/status` serves it as `repo_skipped`, and the "By repository" view names it on each repository card and rail link — a reference the checker declined is visible, never an absence.
+Every skip is recorded, not dropped: the scan dedupes them per repository (name + reason, with a count), caps the list at `scan.MaxSkippedRefs` (50) and stores it in `RepositoryScan.status.skipped`. `/api/status` serves it as `repo_skipped`, and the Repositories page lists it with its reason — a reference the checker declined is visible, never an absence.
 
 ### Bump size (scope)
 
@@ -358,6 +371,23 @@ Files named `Dockerfile`/`Containerfile`, with or without a prefix/suffix (`Dock
 - Multi-stage builds report **every** base image; the stage that produces the published image is flagged (`final_stage` in the API, a "Stage: final" fact in the UI drawer).
 - Skipped: `FROM scratch`, references to an earlier stage of the same build, and build-arg bases (`FROM ${BASE}`) — none of them are registry lookups. Build-arg and templated bases are recorded as skips; `scratch` and earlier-stage references are not, because they were never references to a registry.
 - Each result is labelled `<repo-relative file>/<stage name>`, or `<file>/stage<N>` for unnamed stages — e.g. `apps/api/Dockerfile/build`. The directory is part of the label because a bare file name is not unique in one repository: two modules can each carry a `Dockerfile` whose stages share aliases, and that collision is what made two results indistinguishable to Prometheus.
+
+### Terraform `required_providers`
+
+Enabled by `check_terraform` (default `true`). The `Terraform` extractor uses HashiCorp HCL syntax parsing to ignore commented examples and heredocs. It reads each `.tf` file's
+`terraform { required_providers { … } }` block and contributes one result per provider that pins
+both a `source` and a `version`. Only the default `registry.terraform.io` is queried, so a source in
+`namespace/type` form resolves there; a source naming another registry, or one that cannot be parsed,
+is reported unsupported rather than resolved against a guessed host.
+
+There is no concrete current version to compare, because `.terraform.lock.hcl` is normally not
+committed. The pinned *constraint* is therefore the current value, and the newest stable release the
+Terraform Registry serves is the latest. An update is flagged only when the latest falls outside the
+constraint — a new-major signal, not a per-patch alert — sized from the oldest version the
+constraint names (`registry.TerraformScope`), and satisfaction is decided with Terraform's
+own `~>` grammar (via `hashicorp/go-version`), which is looser than a strict semver reading. Prereleases
+are never chosen as latest. Providers that pin no `version` or no `source` are recorded as skips, so a
+skip never reads as an absence.
 
 ## Trust model & exposure
 
@@ -521,13 +551,9 @@ that is now refused at load time.
 
 A call is bounded by a deadline as well (`RunnerOptions.GitCommandTimeout`, default
 `DefaultCommandTimeout` 5m, while `scan_timeout` bounds the whole scan), and the
-process is killed at it. Killing git does not end the wait: git leaves
-`git-remote-https` behind still holding the output pipe, so reading the command's
-output returned only once that helper exited — git's own ~75s connection timeout,
-which is how a scan came to outlive `scan_timeout` by minutes. `Cmd.WaitDelay`
-(`outputDrainTimeout`, 2s) ends the wait when git is gone; the helper itself is
-still left running until its network gives up, because the process group is not
-killed.
+scanner gives every git command a private process group. Cancellation kills that group, including
+transport helpers such as `git-remote-https`. The two-second `Cmd.WaitDelay` remains a bound on
+draining the output pipe.
 
 Log output goes through `gitsync.RedactURL` (`syncing repo url=…`), because the repo URL is
 logged on every scan.

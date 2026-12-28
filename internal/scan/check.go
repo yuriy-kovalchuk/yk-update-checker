@@ -28,13 +28,18 @@ func (r *Runner) checkAll(ctx context.Context, pending []pendingCheck) []Result 
 		results []Result
 		mu      sync.Mutex
 	)
-	runConcurrent(ctx, pending, r.opts.ParallelChecks, func(ctx context.Context, p pendingCheck) {
-		var res Result
-		if p.ref.Protocol == extractor.ProtocolImage {
-			res = r.checkImage(ctx, p, p.label())
-		} else {
-			res = r.checkChart(ctx, p, p.label())
+	dispatch := func(ctx context.Context, p pendingCheck) Result {
+		switch p.ref.Protocol {
+		case extractor.ProtocolImage:
+			return r.checkImage(ctx, p, p.label())
+		case extractor.ProtocolTerraform:
+			return r.checkTerraform(ctx, p, p.label())
+		default:
+			return r.checkChart(ctx, p, p.label())
 		}
+	}
+	runConcurrent(ctx, pending, r.opts.ParallelChecks, func(ctx context.Context, p pendingCheck) {
+		res := dispatch(ctx, p)
 		mu.Lock()
 		results = append(results, res)
 		mu.Unlock()
@@ -87,6 +92,44 @@ func (r *Runner) checkChart(ctx context.Context, p pendingCheck, chart string) R
 	res.Scope = registry.ChartScope(p.ref.CurrentVersion, latest)
 	res.UpdateAvailable = registry.IsNewerChart(latest, p.ref.CurrentVersion)
 	return res
+}
+
+// checkTerraform resolves the newest stable provider version for a required_providers reference. There is no
+// concrete current version (the lock file is not part of the repo), so the constraint itself is the current value
+// and an update is flagged only when the latest falls outside it.
+func (r *Runner) checkTerraform(ctx context.Context, p pendingCheck, chart string) Result {
+	res := newResult(p, chart)
+	latest, err := registry.LatestTerraformProvider(ctx, r.opts.Cache, p.ref.Repository)
+	if err != nil {
+		slog.Warn("terraform provider check failed", "provider", p.ref.Name, "error", err)
+		res.CheckError, res.CheckErrorKind = err.Error(), errkind.Of(err)
+		return res
+	}
+	res.LatestVersion = latest
+	if latest == "" {
+		res.Note = "the Terraform registry has no stable release yet"
+		return res
+	}
+	satisfies, err := registry.TerraformConstraintSatisfied(p.ref.CurrentVersion, latest)
+	if err != nil {
+		slog.Warn("terraform constraint check failed", "provider", p.ref.Name, "error", err)
+		res.CheckError, res.CheckErrorKind = err.Error(), errkind.Of(err)
+		return res
+	}
+	res.UpdateAvailable = !satisfies
+	if res.UpdateAvailable {
+		res.Scope = registry.TerraformScope(p.ref.CurrentVersion, latest)
+	}
+	res.Note = terraformNote(p.ref.CurrentVersion, latest, satisfies)
+	return res
+}
+
+// terraformNote explains the constraint-vs-latest comparison in one line.
+func terraformNote(constraint, latest string, satisfies bool) string {
+	if satisfies {
+		return "latest " + latest + " satisfies " + constraint
+	}
+	return "latest " + latest + " is outside " + constraint + "; adopting it requires a constraint change"
 }
 
 // checkImage resolves the newest comparable tag for a container image.

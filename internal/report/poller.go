@@ -10,6 +10,7 @@ import (
 
 // Snapshot is everything the dashboard shows.
 type Snapshot struct {
+	Stale bool
 	Repos []RepositoryScan
 	Deps  []Dependency
 }
@@ -56,6 +57,9 @@ func (p *Poller) load(ctx context.Context) {
 			return
 		}
 	}
+	prev := p.Snapshot()
+	prev.Stale = true
+	p.current.Store(&prev)
 	slog.Warn("reading reports failed, keeping the previous snapshot", "error", err)
 }
 

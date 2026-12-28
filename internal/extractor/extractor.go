@@ -74,7 +74,7 @@ func refSkipReason(s string) string {
 }
 
 // IsScannable reports whether a file name is one any extractor reads, so the repository walk can skip everything else without opening it.
-func IsScannable(path string) bool { return IsYAML(path) || IsDockerfile(path) }
+func IsScannable(path string) bool { return IsYAML(path) || IsDockerfile(path) || IsTerraform(path) }
 
 // SplitOCIRef splits the last path segment off a bare OCI URL, e.g. "ghcr.io/org/charts/podinfo" → ("ghcr.io/org/charts", "podinfo").
 func SplitOCIRef(bare string) (repo, chart string) {
